@@ -145,7 +145,7 @@ public:
             return kResultFalse;
         }
         controller->pollMeters();
-        sumLight=ampLight={};
+        sumLight=ampLight=clipLight={};
         sync();
         SetTimer(window,1,24,nullptr);
         return CPluginView::attached(parent, type);
@@ -248,11 +248,9 @@ private:
         update=needle.update(lastGR,t)||update;
         update=sumLight.update(m.summing,t,v[sumOn]>.5 && v[bypass]<.5)||update;
         update=ampLight.update(m.amplifier,t,v[ampOn]>.5 && v[bypass]<.5)||update;
-        double cr=-dbOf(1-m.reduction);
-        if(cr>=lastClip || t>clipUntil){
-            update=update || lastClip!=cr;
-            lastClip=cr;clipUntil=t+.55;
-        }
+        const double oldClip=clipLight.db;
+        clipLight.update(m.reduction,t,v[clipOn]>.5 && v[bypass]<.5);
+        update=update || oldClip!=clipLight.db;
         if(dirty||update)InvalidateRect(window,nullptr,FALSE);
     }
     LRESULT handle(HWND h,UINT msg,WPARAM w,LPARAM l){
@@ -299,12 +297,19 @@ private:
         }
         case WM_RBUTTONDOWN:{
             int i=hit(x,y).id;
-            if(i<0 || specs[i].steps()<2)return 0;
+            if(i<0)return 0;
+            const auto& spec=specs[i];
+            const int count=int(spec.marks.empty()?spec.options.size():spec.marks.size());
+            if(count<3)return 0;
             HMENU menu=CreatePopupMenu();
-            for(int j=0;j<=specs[i].steps();j++)AppendMenuW(menu,MF_STRING|(plain(i,v[i])==j?MF_CHECKED:0),j+1,wide(specs[i].options[j]).c_str());
+            for(int j=0;j<count;j++){
+                const double n=double(j)/(count-1);
+                const auto label=spec.marks.empty()?wide(spec.options[j]):timeOrRatio(i,spec.marks[j]);
+                AppendMenuW(menu,MF_STRING|(std::abs(v[i]-n)<1.e-6?MF_CHECKED:0),j+1,label.c_str());
+            }
             POINT p{};GetCursorPos(&p);
             int r=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,p.x,p.y,0,h,nullptr);
-            DestroyMenu(menu);if(r)change(i,specs[i].norm(r-1));return 0;
+            DestroyMenu(menu);if(r)change(i,double(r-1)/(count-1));return 0;
         }
         case WM_KILLFOCUS:finishType(true);endDrag();return 0;
         case WM_GETDLGCODE:if(typing>=0)return DLGC_WANTALLKEYS;break;
@@ -347,7 +352,7 @@ private:
             const float s=std::sin(angle),c=std::cos(angle),r=major?118.f:121.f;
             const auto color=db>=0?red:ink;
             a.line(cx+124*s,149-124*c,cx+r*s,149-r*c,color,major?1.3f:1.f);
-            if(major) a.text((db==1?L"+":L"")+std::to_wstring(db),cx+132*s-10,149-132*c-7,20,14,9.5f,color,true);
+            if(major) a.text(std::to_wstring(db),cx+132*s-10,149-132*c-7,20,14,9.5f,color,true);
         }
         a.text(stage?L"OUT":L"IN",cx-29,42,58,17,10.7f,ink,true);
         for(int sign:{-1,1}) a.line(cx+29*sign,50,cx+39*sign,50,fade(ink,100));
@@ -518,18 +523,27 @@ private:
         arc(.622f,130.f,308.f,fade(porcelain,16),.86f);
         slot(.164f,.855f,.165f*r,ink);
         slot(.19f,.84f,.11f*r,ivory);
-        if(specs[id].steps()>1){
-            for(int i=0;i<=specs[id].steps();i++)spoke(270.f*i/specs[id].steps(),r+1,r+4,ivory,1.2f);
+        const int ticks=specs[id].marks.empty()?specs[id].steps():int(specs[id].marks.size())-1;
+        if(ticks>1){
+            for(int i=0;i<=ticks;i++)spoke(270.f*i/ticks,r+1,r+4,ivory,1.2f);
         }else spoke(135,r+1,r+3,ivory,1.1f);
         arc(.98f,0,270,Color(69,74,79),1.6f);
         arc(.98f,start,angle,tint,r*.035f+1.32f);
     }
 
+    static Str timeOrRatio(int id,double a){
+        if(id==dundasbus::release && a>=autoReleaseMs)return L"Auto";
+        Str text=num(a,id==dundasbus::release?1:2);
+        while(text.back()==L'0')text.pop_back();
+        if(text.back()==L'.')text.pop_back();
+        return text+(id==ratio?L":1":L" ms");
+    }
     Str readout(int id)const{
         if(typing==id)return typed+L"|";
         const auto& s=specs[id];
         double a=plain(id,v[id]);
         if(s.steps())return wide(s.options[int(a)]);
+        if(!s.marks.empty())return timeOrRatio(id,a);
         if(id==balance){
             const int digits=std::abs(a-std::round(a))<.05?0:1;
             return num(100-a,digits)+L" / "+num(a,digits);
@@ -626,17 +640,17 @@ private:
             L"Drive the cubic stage with an inverse trim. The internal threshold is −1 dBFS.",
             L"Switch the stereo-linked compressor in or out.",
             L"Lower the threshold until the GR meter moves 1–3 dB on louder passages.",
-            L"Choose a 2:1, 4:1 or 10:1 ratio. Right-click for a menu.",
+            L"Drag from 2:1 to 10:1 or type a ratio. Right-click for classic settings.",
             L"Longer attacks let more of the initial transient through. Right-click for a menu.",
-            L"Auto releases short hits quickly and sustains gain reduction on longer passages.",
-            L"Spread the transition into compression over this many dB.",
+            L"Type a release in ms. Turn fully clockwise for Auto, or right-click for classic settings.",
+            L"0 dB gives a hard knee. 6 dB uses the reference curve. Higher settings soften the onset.",
             L"Filter bass out of the detector. Turn fully down for Off.",
             L"Add gain to the compressed signal before the parallel blend and amplifier.",
             L"Blend compression only. Both paths pass through the amplifier and clipper.",
             L"Amplifier LED follows the stronger peak reduction of the two tubes. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Drive both tubes. An inverse trim compensates the input gain.",
             L"Keep the presence lift around 5–6 kHz, or use the flatter response.",
-            L"Use PeakShifter clipping after the amplifier and before output trim.",
+            L"Clipper LED shows peak reduction. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Internal clipping threshold. Filtering and output gain can raise peaks above this value.",
             L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
@@ -647,7 +661,7 @@ private:
         int tip=typing>=0?typing:drag>=0?drag:hover;
         a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,403,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.2.0",841,403,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   0.3.0",841,403,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;
@@ -694,10 +708,9 @@ private:
             stageMeters(a,0,inMeter);stageMeters(a,1,outMeter);grTransform(a,false);
             saturationLED(a,135,sumOn,sumLight);
             saturationLED(a,681,ampOn,ampLight);
-            bool clipping=lastClip>.01 && v[clipOn]>.5 && v[bypass]<.5;
-            a.dot(829,121,4.5f,clipping?salmon:field,muted);
+            saturationLED(a,829,clipOn,clipLight);
             if(v[clipOn]>.5 && v[bypass]<.5)
-                a.text(num(lastClip)+L" dB",746,135,90,18,10.5f,clipping?salmon:dim,true,false);
+                a.text(num(clipLight.db)+L" dB",746,135,90,18,10.5f,clipLight.band()?white:dim,true,false);
         }
         BITMAPINFO info{};
         auto& header=info.bmiHeader;
@@ -720,11 +733,11 @@ private:
     Values v=defaults;
     std::vector<Zone> zones;
     StageDisplay inMeter,outMeter;
-    SaturationLight sumLight,ampLight;
+    SaturationLight sumLight,ampLight,clipLight;
     ReductionMeter needle;
     int drag=-1,typing=-1,hover=-1;
     Str typed;
-    double lastY=0,value=0,lastClip=0,clipUntil=0,lastBlock=0,lastGR=0;
+    double lastY=0,value=0,lastBlock=0,lastGR=0;
 };
 }
 IPlugView* PLUGIN_API Controller::createView(FIDString type)

@@ -13,13 +13,28 @@ enum Id {
     outputTrim, oversampling, balance, parameterCount
 };
 using Values = std::array<double,parameterCount>;
+constexpr double autoReleaseMs=2001; // The clockwise endpoint is reserved for Auto.
 struct Spec {
     std::string title, unit;
     double low, high, initial;
     std::vector<std::string> options{};
+    // Interpolate between the old switch positions so saved settings and
+    // automation at those positions still address the same values.
+    std::vector<double> marks{};
     int steps() const { return options.empty()?0:int(options.size())-1; }
-    double plain(double n) const {return low+(high-low)*n;}
-    double norm(double p) const {return std::clamp((p-low)/(high-low),0.,1.);}
+    double plain(double n) const {
+        if(marks.empty())return low+(high-low)*n;
+        const double pos=std::clamp(n,0.,1.)*(marks.size()-1);
+        const size_t i=std::min(size_t(pos),marks.size()-2);
+        return marks[i]+(pos-i)*(marks[i+1]-marks[i]);
+    }
+    double norm(double p) const {
+        p=std::clamp(p,low,high);
+        if(marks.empty())return (p-low)/(high-low);
+        size_t i=0;
+        while(i+2<marks.size() && p>marks[i+1])++i;
+        return (i+(p-marks[i])/(marks[i+1]-marks[i]))/(marks.size()-1);
+    }
 };
 inline const Spec specs[parameterCount]={
     {"Bypass","",0,1,0,{"Off","On"}},
@@ -28,9 +43,9 @@ inline const Spec specs[parameterCount]={
     {"Summing Drive","dB",-24,12,-9},
     {"Compressor","",0,1,1,{"Off","On"}},
     {"Threshold","dB",-48,0,-12},
-    {"Ratio","",0,2,0,{"2:1","4:1","10:1"}},
-    {"Attack","",0,5,5,{"0.1 ms","0.3 ms","1 ms","3 ms","10 ms","30 ms"}},
-    {"Release","",0,4,4,{"100 ms","300 ms","600 ms","1.2 s","Auto"}},
+    {"Ratio",":1",2,10,2,{},{2,4,10}},
+    {"Attack","ms",.1,30,30,{},{.1,.3,1,3,10,30}},
+    {"Release","ms",100,autoReleaseMs,autoReleaseMs,{},{100,300,600,1200,autoReleaseMs}},
     {"Knee","dB",0,18,6},
     {"Sidechain HPF","Hz",0,300,80},
     {"Makeup","dB",-12,18,0},

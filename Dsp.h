@@ -83,20 +83,53 @@ struct Shaper {
 };
 struct VCA {
     double gr=0,memory=0,rate=48000,att=0,rel=0,charge=0,discharge=0;
-    double slope=.5,holdPeak=0;
+    double slope=.5,holdPeak=0,offset=0,boost=0,ratioMix=0;
+    double fastScale=1,slowScale=1;
     int hold=0,period=0;
     bool automatic=true;
     Pair lp{};
     void setup(double sr){
         rate=sr;period=int(sr*.001);
-        charge=alpha(260);discharge=alpha(520);
+        discharge=alpha(4200);
     }
     double alpha(double ms)const{return -std::expm1(-1000./(rate*ms));}
-    void set(int r,int a,int t){
-        static constexpr double ratios[]={2,4,10}, attacks[]={.1,.3,1,3,10,30};
-        static constexpr double releases[]={100,300,600,1200,90};
-        slope=1-1/ratios[r]; att=alpha(1.4*attacks[a]);
-        rel=alpha(.8*releases[t]); automatic=t==4;
+    double interpolate(double two,double four,double ten)const{
+        return ratioMix<1?blend(two,four,ratioMix):blend(four,ten,ratioMix-1);
+    }
+    void set(double r,double a,double t){
+        slope=1-1/r;
+        ratioMix=r<=4?(r-2)/2:1+(r-4)/6;
+        offset=interpolate(6.8,-.2,-3.85);
+        boost=interpolate(0,.15,.54);
+        automatic=t>=autoReleaseMs;
+        // Measured recovery constants at the four manual release marks.
+        const double recovery=automatic?43:
+            t<300?80+.185*(t-100):t<600?117+.36*(t-300):225+.3125*(t-600);
+        rel=alpha(recovery);
+        // Longer attacks against short releases reduce sustained compression.
+        // Scale the attack time as well to keep the initial rate of change.
+        const double depth=interpolate(.405,.33,.196);
+        auto scale=[&](double ms){
+            return (1+depth)/(1+depth*std::pow(8*a/ms,.86));
+        };
+        fastScale=scale(recovery);
+        slowScale=automatic?scale(350):fastScale;
+        charge=alpha(610+interpolate(22,17,14)*a);
+        att=alpha((1.82*a+std::min(.52,1.4*a))*fastScale);
+    }
+    double curve(double over,double width)const{
+        if(width<=0)return 0;
+        // At 6 dB, approximate the three measured onset levels and gradual
+        // changes of slope. Wider knees also round the start of the curve.
+        const double x=over+offset;
+        const double w=std::max(.5,width-6.);
+        if(x<=-.5*w)return 0;
+        const double u=x>=.5*w?x:(x+.5*w)*(x+.5*w)/(2*w);
+        const double two=.205+.008*std::min(u,17.)+.002*std::clamp(u-17,0.,11.);
+        // Bound the high-level slopes at the fastest attack settings.
+        const double four=.4+.015*std::min(u,22.)/(1+.03*std::min(u,22.));
+        const double ten=.64+.22*std::min(u,12.)/(6+std::min(u,12.));
+        return u*interpolate(two,four,ten);
     }
     double tick(const Pair& x,int channels,double hp,double thresh,double width){
         double peak=0;
@@ -110,16 +143,22 @@ struct VCA {
         if(peak>=holdPeak || hold<=0){holdPeak=peak;hold=period;}
         else --hold;
         const double over=dbOf(holdPeak)-thresh;
-        double demand=std::max(0.,over);
-        if(std::abs(over)<.5*width){
-            double u=over+.5*width;
-            demand=u*u/(2*width);
-        }
-        demand*=slope;
-        // Auto builds a slower floor only after sustained gain reduction.
-        memory+=(demand-memory)*(demand>memory?charge:discharge);
-        if(automatic)demand=std::max(demand,.62*memory);
-        gr+=(demand-gr)*(demand>gr?att:rel);
+        const double shape=std::min(1.,width/6);
+        const double hard=slope*std::max(0.,over);
+        const double base=curve(over,width);
+        double demand=blend(hard,base*fastScale,shape);
+        if(automatic){
+            // A slow reservoir holds part of sustained reduction. The fast
+            // envelope can recover independently between short transients.
+            const double sustained=blend(hard,base*slowScale,shape);
+            const double floor=.86*sustained;
+            memory+=(floor-memory)*(floor>memory?charge:discharge);
+            if(floor>0)demand=blend(demand,sustained,std::min(1.,memory/floor));
+            demand=std::max(memory,demand);
+        }else memory=0;
+        const double delta=demand-gr;
+        const double speed=1+boost*std::min(8.,.35*base+.75*delta/fastScale);
+        gr+=delta*(delta>0?std::min(1.,att*speed):rel);
         if(gr<1.e-10)gr=0;
         return gr;
     }
@@ -162,10 +201,11 @@ struct Engine {
     }
     void set(const Values& v){
         if(!fresh && previous==v)return;
-        previous=v;
         auto p=[&](int i){return plain(i,v[i]);};
         mode=int(p(oversampling));
-        detector.set(int(p(ratio)),int(p(attack)),int(p(release)));
+        if(fresh || v[ratio]!=previous[ratio] || v[attack]!=previous[attack] || v[release]!=previous[release])
+            detector.set(p(ratio),p(attack),p(release));
+        previous=v;
         target=v;
         for(int i:{inputTrim,sumDrive,ampDrive,makeup,ceiling,outputTrim})target[i]=gain(p(i));
         target[sumDrive]/=gain(-1);

@@ -137,26 +137,37 @@ int wmain(int argc,wchar_t** argv)
     handler.audio=audio;
     ctl->setComponentHandler(&handler);
     require(ctl->getParameterCount()==parameterCount,"count");
-    {
+    for(int version:{1,2}){
         auto legacy=owned(new MemoryStream);
-        int version=1;
         auto values=defaults;
         values[oversampling]=.5;
+        values[ratio]=.5;values[attack]=.8;values[release]=.25;values[balance]=.75;
         legacy->write(&version,sizeof(version),nullptr);
-        legacy->write(values.data(),sizeof(double)*balance,nullptr);
+        legacy->write(values.data(),sizeof(double)*(version==1?balance:parameterCount),nullptr);
         ctl->setParamNormalized(balance,1);
         legacy->seek(0,IBStream::kIBSeekSet,nullptr);
         require(ctl->setComponentState(legacy)==kResultOk &&
-                ctl->getParamNormalized(balance)==.5 && ctl->getParamNormalized(oversampling)==.5,
-                "legacy sessions keep all controls and get neutral balance");
-        ctl->setParamNormalized(oversampling,1);
+                ctl->getParamNormalized(balance)==(version==1?.5:.75) && ctl->getParamNormalized(oversampling)==.5 &&
+                ctl->normalizedParamToPlain(ratio,ctl->getParamNormalized(ratio))==4 &&
+                ctl->normalizedParamToPlain(attack,ctl->getParamNormalized(attack))==10 &&
+                ctl->normalizedParamToPlain(release,ctl->getParamNormalized(release))==300,
+                "legacy sessions recall switch positions");
+    }
+    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
+    require(ctl->setComponentState(snapshot)==kResultOk,"restore defaults");
+    for(int id:{ratio,attack,release}){
+        ParameterInfo pi{};
+        require(ctl->getParameterInfo(id,pi)==kResultOk && pi.stepCount==0 &&
+                pi.defaultNormalizedValue==defaults[id],"continuous host control");
+        require(std::abs(ctl->plainParamToNormalized(id,plain(id,.634))-.634)<1.e-8,
+                "host follows marked range");
     }
     auto view=ctl->createView(ViewType::kEditor);
     HWND parent=CreateWindowExW(0,L"STATIC",L"Host",WS_POPUP,0,0,992,432,nullptr,nullptr,nullptr,nullptr);
     require(parent && view && view->attached(parent,kPlatformTypeHWND)==kResultOk,"attach");
     auto child=GetWindow(parent,GW_CHILD);
     require(child,"child");
-    auto render=[&](const wchar_t* path=nullptr,int lamps=-1){
+    auto render=[&](const wchar_t* path=nullptr,int lamps=-1,int clipBand=-1){
         RECT rc{};
         GetClientRect(child,&rc);
         Gdiplus::Bitmap image(rc.right,rc.bottom,PixelFormat32bppRGB);
@@ -173,6 +184,13 @@ int wmain(int argc,wchar_t** argv)
                 bool green=pixel.GetGreen()>180 && pixel.GetRed()<125;
                 require(green==bool(lamps & (x==135?1:2)),"stage LED shows real audio or bypass");
             }
+        }
+        if(clipBand>=0){
+            Gdiplus::Color pixel;
+            require(image.GetPixel(829,121,&pixel)==Gdiplus::Ok,"clipper LED pixel");
+            const int band=pixel.GetRed()<130?(pixel.GetGreen()>180?1:0):
+                pixel.GetGreen()>195?2:pixel.GetGreen()>120?3:4;
+            require(band==clipBand,"clipper LED follows reduction");
         }
         if (path) {
             CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
@@ -197,6 +215,16 @@ int wmain(int argc,wchar_t** argv)
     require(ctl->getParamNormalized(balance)==1,"type triode limit");
     click(631,314,MK_CONTROL);
     require(ctl->getParamNormalized(balance)==.5,"reset balance to 50/50");
+    auto typeValue=[&](int id,int x,const wchar_t* text,double expected){
+        SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,212));
+        for(auto k:std::wstring(text))SendMessageW(child,WM_CHAR,k,0);
+        require(std::abs(ctl->normalizedParamToPlain(id,ctl->getParamNormalized(id))-expected)<1.e-6,
+                "type continuous compressor value");
+        click(x,212,MK_CONTROL);
+    };
+    typeValue(ratio,311,L"2.75\r",2.75);
+    typeValue(attack,404,L"7.6\r",7.6);
+    typeValue(release,497,L"185\r",185);
     click(565,42);
     require(ctl->getParamNormalized(oversampling)==0,"OS off");
     click(664,42);
@@ -234,6 +262,49 @@ int wmain(int argc,wchar_t** argv)
     click(37,121);render(nullptr,2);click(37,121);
     click(583,121);render(nullptr,1);click(583,121);
     click(918,36);render(nullptr,0);click(918,36);
+    ParameterChanges changes(parameterCount);
+    auto automate=[&](ParamID id,double n){
+        int32 index=0;
+        auto* queue=changes.addParameterData(id,index);
+        require(queue && queue->addPoint(0,n,index)==kResultOk,"queue edit");
+        ctl->setParamNormalized(id,n);
+    };
+    automate(clipOn,1);automate(ceiling,specs[ceiling].norm(-10));
+    automate(ratio,specs[ratio].norm(2.75));automate(attack,specs[attack].norm(7.6));
+    automate(release,specs[release].norm(185));
+    data.inputParameterChanges=&changes;
+    for(int i=0;i<32;i++){
+        require(audio->process(data)==kResultOk,"continuous compressor automation");
+        data.inputParameterChanges=nullptr;
+    }
+    SendMessageW(child,WM_TIMER,1,0);
+    if(argc>5)render(argv[5]);
+    changes.clearQueue();
+    automate(ceiling,.5);automate(widthPct,0);
+    automate(sumOn,0);automate(ampOn,0);automate(compOn,0);automate(oversampling,0);
+    data.inputParameterChanges=&changes;
+    // Drain the previous audio and the parameter ramps before testing each
+    // colour. Poll with the lamp disabled to clear its held maximum.
+    for(int i=0;i<512;i++)left[i]=right[i]=0;
+    for(int i=0;i<3;i++){
+        require(audio->process(data)==kResultOk,"drain previous signal");
+        data.inputParameterChanges=nullptr;
+    }
+    click(730,108);SendMessageW(child,WM_TIMER,1,0);click(730,108);
+    int band=0;
+    for(double db:{-14.,-11.5,-10.,-8.,-5.}){
+        for(int i=0;i<512;i++){left[i]=0;right[i]=float(std::pow(10.,db/20));}
+        for(int i=0;i<4;i++){
+            require(audio->process(data)==kResultOk,"clipper meter audio");
+            data.inputParameterChanges=nullptr;
+        }
+        SendMessageW(child,WM_TIMER,1,0);
+        render(nullptr,-1,band++);
+    }
+    click(730,108);render(nullptr,-1,0);
+    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
+    require(ctl->setComponentState(snapshot)==kResultOk,"restore editor settings");
+    SendMessageW(child,WM_TIMER,1,0);
     audio->setProcessing(false);component->setActive(false);
     ViewRect r(0,0,1240,5);
     require(view->checkSizeConstraint(&r)==kResultTrue && r.getHeight()==540,"aspect");

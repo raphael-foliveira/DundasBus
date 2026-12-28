@@ -19,7 +19,7 @@ namespace dundasbus {
 
 const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
 const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
-constexpr int32 stateVersion=2;
+constexpr int32 stateVersion=3;
 constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
 
 static bool readState(IBStream* state,Values& v){
@@ -281,6 +281,28 @@ private:
     int watchLeft=0;
 };
 
+class MarkedRange final : public RangeParameter {
+public:
+    MarkedRange(const Steinberg::Vst::TChar* title,ParamID id,const Steinberg::Vst::TChar* units,const Spec& s)
+      : RangeParameter(title,id,units,s.low,s.high,s.initial),spec(s){
+        getInfo().defaultNormalizedValue=defaults[id];
+        setNormalized(defaults[id]);
+        setPrecision(id==dundasbus::release?1:2);
+    }
+    ParamValue toPlain(ParamValue n)const override{return spec.plain(n);}
+    ParamValue toNormalized(ParamValue p)const override{return spec.norm(p);}
+    void toString(ParamValue n,String128 str)const override{
+        if(info.id==dundasbus::release && n>=1)UString(str,128).fromAscii("Auto");
+        else RangeParameter::toString(n,str);
+    }
+    bool fromString(const Steinberg::Vst::TChar* str,ParamValue& n)const override{
+        if(info.id==dundasbus::release && !strcmp16(str,STR16("Auto"))){n=1;return true;}
+        return RangeParameter::fromString(str,n);
+    }
+private:
+    const Spec& spec;
+};
+
 tresult PLUGIN_API Controller::initialize(FUnknown* context)
 {
     const auto status=EditController::initialize(context);
@@ -301,6 +323,8 @@ tresult PLUGIN_API Controller::initialize(FUnknown* context)
             list->getInfo().defaultNormalizedValue=defaults[i];
             list->setNormalized(defaults[i]);
             parameters.addParameter(list);
+        } else if(!spec.marks.empty()){
+            parameters.addParameter(new MarkedRange(title,i,unit,spec));
         } else {
             auto* param=new RangeParameter(title,i,unit,spec.low,spec.high,spec.initial,0,ParameterInfo::kCanAutomate);
             param->setPrecision(i==scHP?0:1);
@@ -348,10 +372,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.2.0", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.3.0", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Controller", 0, "", "0.2.0", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.3.0", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 
