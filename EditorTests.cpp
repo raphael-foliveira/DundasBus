@@ -127,7 +127,7 @@ int wmain(int argc,wchar_t** argv)
             ctl->queryInterface(IConnectionPoint::iid,(void**)&cc)==kResultOk,"interfaces");
     pc->connect(cc); cc->connect(pc);
 
-    require(audio->getLatencySamples()==120,"fixed latency");
+    require(audio->getLatencySamples()==60,"fixed latency");
     auto snapshot=owned(new MemoryStream);
     require(component->getState(snapshot)==kResultOk,"save state");
     snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
@@ -137,24 +137,6 @@ int wmain(int argc,wchar_t** argv)
     handler.audio=audio;
     ctl->setComponentHandler(&handler);
     require(ctl->getParameterCount()==parameterCount,"count");
-    for(int version:{1,2}){
-        auto legacy=owned(new MemoryStream);
-        auto values=defaults;
-        values[oversampling]=.5;
-        values[ratio]=.5;values[attack]=.8;values[release]=.25;values[balance]=.75;
-        legacy->write(&version,sizeof(version),nullptr);
-        legacy->write(values.data(),sizeof(double)*(version==1?balance:parameterCount),nullptr);
-        ctl->setParamNormalized(balance,1);
-        legacy->seek(0,IBStream::kIBSeekSet,nullptr);
-        require(ctl->setComponentState(legacy)==kResultOk &&
-                ctl->getParamNormalized(balance)==(version==1?.5:.75) && ctl->getParamNormalized(oversampling)==.5 &&
-                ctl->normalizedParamToPlain(ratio,ctl->getParamNormalized(ratio))==4 &&
-                ctl->normalizedParamToPlain(attack,ctl->getParamNormalized(attack))==10 &&
-                ctl->normalizedParamToPlain(release,ctl->getParamNormalized(release))==300,
-                "legacy sessions recall switch positions");
-    }
-    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
-    require(ctl->setComponentState(snapshot)==kResultOk,"restore defaults");
     for(int id:{ratio,attack,release}){
         ParameterInfo pi{};
         require(ctl->getParameterInfo(id,pi)==kResultOk && pi.stepCount==0 &&
@@ -206,15 +188,23 @@ int wmain(int argc,wchar_t** argv)
     require(ctl->getParamNormalized(clipOn)==1,"enable clipper");
     click(730,108,MK_CONTROL);
     require(ctl->getParamNormalized(clipOn)==0,"reset clipper");
-    click(630,376);
-    require(ctl->getParamNormalized(lift)==1,"compact HF Lift on");
-    click(630,376);
-    require(ctl->getParamNormalized(lift)==0,"compact HF Lift off");
-    SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(631,314));
-    for(auto k:std::wstring(L"65\r"))SendMessageW(child,WM_CHAR,k,0);
-    require(ctl->getParamNormalized(balance)==1,"type triode limit");
-    click(631,314,MK_CONTROL);
-    require(ctl->getParamNormalized(balance)==.5,"reset balance to 50/50");
+    for(int id:{sumEmph,ampEmph}){
+        int x=id==sumEmph?48:595;
+        click(x,370);
+        require(ctl->getParamNormalized(id)==0,"bypass emphasis");
+        click(x,370);
+        require(ctl->getParamNormalized(id)==1,"enable emphasis");
+    }
+    for(int id:{sumHz,sumGain,ampHz,ampGain,bias}){
+        const int x=id==bias?631:id==sumHz || id==sumGain?110:660;
+        const int y=id==bias?296:id==sumHz || id==ampHz?357:380;
+        const bool hz=id==sumHz || id==ampHz;
+        SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,y));
+        for(auto k:std::wstring(hz?L"4200\r":L"5\r"))SendMessageW(child,WM_CHAR,k,0);
+        require(std::abs(plain(id,ctl->getParamNormalized(id))-(hz?4200:5))<1.e-6,"type emphasis and bias");
+        click(x,y,MK_CONTROL);
+        require(ctl->getParamNormalized(id)==defaults[id],"reset emphasis and bias");
+    }
     auto typeValue=[&](int id,int x,const wchar_t* text,double expected){
         SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,212));
         for(auto k:std::wstring(text))SendMessageW(child,WM_CHAR,k,0);
@@ -270,7 +260,8 @@ int wmain(int argc,wchar_t** argv)
         ctl->setParamNormalized(id,n);
     };
     automate(clipOn,1);automate(ceiling,specs[ceiling].norm(-10));
-    automate(ratio,specs[ratio].norm(2.75));automate(attack,specs[attack].norm(7.6));
+    automate(bias,.30);automate(sumGain,specs[sumGain].norm(3));automate(ampGain,specs[ampGain].norm(-2));
+    automate(ampHz,specs[ampHz].norm(1800));automate(ratio,specs[ratio].norm(2.75));automate(attack,specs[attack].norm(7.6));
     automate(release,specs[release].norm(185));
     data.inputParameterChanges=&changes;
     for(int i=0;i<32;i++){

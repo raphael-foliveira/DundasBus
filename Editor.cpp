@@ -20,7 +20,7 @@ using namespace Gdiplus;
 namespace dundasbus {
 namespace {
 constexpr int width=992,height=432;
-constexpr wchar_t windowClass[]=L"DundasBusEditor_45DE16C2";
+constexpr wchar_t windowClass[]=L"DundasBusPreview_5C2FA902";
 const ViewRect initialRect(0,0,width,height);
 const Color back(15,19,26), panel(25,31,41), field(34,42,54), edge(49,60,75),
             white(238,244,249), dim(164,178,196), muted(110,128,149),
@@ -300,7 +300,7 @@ private:
             if(i<0)return 0;
             const auto& spec=specs[i];
             const int count=int(spec.marks.empty()?spec.options.size():spec.marks.size());
-            if(count<3)return 0;
+            if(count<3 || i==sumHz || i==ampHz)return 0;
             HMENU menu=CreatePopupMenu();
             for(int j=0;j<count;j++){
                 const double n=double(j)/(count-1);
@@ -488,7 +488,7 @@ private:
     }
     void dial(Art a,float x,float y,float r,int id,Color tint) {
         const float angle=float(v[id])*270;
-        const float start=id==balance?135.f:
+        const float start=
             (specs[id].low<0 && specs[id].high>0 ? float(specs[id].norm(0))*270:0);
         auto spoke=[&](float deg,float from,float to,Color color,float w) {
             float dx=float(std::cos((135+deg)*pi/180)),dy=float(std::sin((135+deg)*pi/180));
@@ -532,7 +532,6 @@ private:
     }
 
     static Str timeOrRatio(int id,double a){
-        if(id==dundasbus::release && a>=autoReleaseMs)return L"Auto";
         Str text=num(a,id==dundasbus::release?1:2);
         while(text.back()==L'0')text.pop_back();
         if(text.back()==L'.')text.pop_back();
@@ -543,11 +542,9 @@ private:
         const auto& s=specs[id];
         double a=plain(id,v[id]);
         if(s.steps())return wide(s.options[int(a)]);
+        if(id==sumHz || id==ampHz)
+            return a>=1000?num(a/1000,2)+L" kHz":num(a,0)+L" Hz";
         if(!s.marks.empty())return timeOrRatio(id,a);
-        if(id==balance){
-            const int digits=std::abs(a-std::round(a))<.05?0:1;
-            return num(100-a,digits)+L" / "+num(a,digits);
-        }
         if(id==scHP && a<.5)return L"Off";
         return (a>.049 && s.low<0?L"+":L"")+num(a,id==scHP||s.unit=="%"?0:1)+L" "+wide(s.unit);
     }
@@ -602,6 +599,28 @@ private:
         a.power(0,0,v[bypass]>.5?salmon:mint);a.g.Restore(save);
         zones.push_back({bypass,-1,{890,10,56,52}});
     }
+    void saturationControls(Art a,float x,bool amp,Color tint){
+        auto compact=[&](int id,float y,const Str& label,Color colour){
+            a.text(label,x-56,y-49,112,19,12.5f,dim,true);
+            dial(a,x,y,24,id,colour);
+            a.text(readout(id),x-56,y+25,112,19,12,typing==id?white:colour,true);
+            zones.push_back({id,-1,{x-56,y-49,112,94}});
+        };
+        compact(amp?ampDrive:inputTrim,199,amp?L"Drive":L"Input",amp?tint:mint);
+        compact(amp?bias:sumDrive,296,amp?L"Bias":L"Drive",tint);
+        const int toggle=amp?ampEmph:sumEmph;
+        const bool on=v[toggle]>.5;
+        keyFace(a,x-60,351,48,37,on);
+        a.text(L"Emph",x-60,351,48,37,11.5f,keyText(on),true);
+        zones.push_back({toggle,-1,{x-60,351,48,37}});
+        for(int j=0;j<2;++j){
+            const int id=j?(amp?ampGain:sumGain):(amp?ampHz:sumHz);
+            const float y=347+23.f*j;
+            a.box(x-8,y,69,21,field,hover==id?tint:edge,5);
+            a.text(readout(id),x-9,y,71,21,11.5f,typing==id?white:on?tint:muted,true);
+            zones.push_back({id,-1,{x-8,y,69,21}});
+        }
+    }
     void paintControls(Art a){
         zones.clear();header(a);
         section(a,sumOn,16,138,L"Summing",gold);
@@ -609,8 +628,7 @@ private:
         section(a,ampOn,562,138,L"Amplifier",lilac);
         section(a,clipOn,710,138,L"Clipper",salmon);
         grTransform(a,true);
-        knob(a,inputTrim,85,212,L"Input",mint);
-        knob(a,sumDrive,85,334,L"Drive",gold);
+        saturationControls(a,85,false,gold);
         knob(a,threshold,218,212,L"Threshold",ice);
         knob(a,ratio,311,212,L"Ratio",ice);
         knob(a,attack,404,212,L"Attack",ice);
@@ -619,17 +637,7 @@ private:
         knob(a,scHP,311,334,L"SC HPF",ice);
         knob(a,makeup,404,334,L"Makeup",ice);
         knob(a,mix,497,334,L"Mix",ice);
-        knob(a,ampDrive,631,212,L"Drive",lilac);
-        a.text(L"Balance",585,269,92,20,12.5f,dim,true);
-        dial(a,631,314,22,balance,lilac);
-        a.text(L"P",580,304,18,20,11.5f,dim,true);
-        a.text(L"T",664,304,18,20,11.5f,dim,true);
-        a.text(readout(balance),575,339,112,20,12,typing==balance?white:lilac,true);
-        zones.push_back({balance,-1,{575,268,112,92}});
-        bool up=v[lift]>.5;
-        keyFace(a,588,363,86,27,up);
-        a.text(L"HF Lift",588,363,86,27,12,keyText(up),true);
-        zones.push_back({lift,-1,{588,363,86,27}});
+        saturationControls(a,631,true,lilac);
         auto clipTint=v[clipOn]>.5?salmon:muted;
         knob(a,ceiling,779,212,L"Threshold",clipTint);
         knob(a,widthPct,779,334,L"Knee",clipTint);
@@ -640,28 +648,33 @@ private:
             L"Drive the cubic stage with an inverse trim. The internal threshold is −1 dBFS.",
             L"Switch the stereo-linked compressor in or out.",
             L"Lower the threshold until the GR meter moves 1–3 dB on louder passages.",
-            L"Drag from 2:1 to 10:1 or type a ratio. Right-click for classic settings.",
+            L"Drag from 1:1 to 10:1 or type a ratio. Right-click for classic settings.",
             L"Longer attacks let more of the initial transient through. Right-click for a menu.",
-            L"Type a release in ms. Turn fully clockwise for Auto, or right-click for classic settings.",
-            L"0 dB gives a hard knee. 6 dB uses the reference curve. Higher settings soften the onset.",
+            L"Release from 20 to 1000 ms. Short hits recover faster than sustained audio.",
+            L"Set the transition width around the threshold. 0 dB gives a hard knee.",
             L"Filter bass out of the detector. Turn fully down for Off.",
             L"Add gain to the compressed signal before the parallel blend and amplifier.",
             L"Blend compression only. Both paths pass through the amplifier and clipper.",
-            L"Amplifier LED follows the stronger peak reduction of the two tubes. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
-            L"Drive both tubes. An inverse trim compensates the input gain.",
-            L"Keep the presence lift around 5–6 kHz, or use the flatter response.",
+            L"Amplifier LED shows peak rounding. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
+            L"Drive the Tanh curve. An inverse trim compensates the input gain.",
+            L"Bias reduces positive headroom and adds even harmonics. 0% keeps both halves symmetrical.",
             L"Clipper LED shows peak reduction. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Internal clipping threshold. Filtering and output gain can raise peaks above this value.",
             L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
-            L"Oversample all three nonlinear stages. Latency stays at 120 samples.",
-            L"Left favors Pentode (P), right favors Triode (T). Type the Triode value from 35 to 65. Ctrl-click for 50 / 50."
+            L"Oversample all three nonlinear stages. Latency stays at 60 samples.",
+            L"Compare Summing with and without emphasis. Zero gain is neutral.",
+            L"Summing emphasis frequency. Drag to adjust or double-click to type in Hz.",
+            L"Push highs into Summing, then undo the shelf. Ctrl-click for flat.",
+            L"Compare Amplifier with and without emphasis. Zero gain is neutral.",
+            L"Amplifier emphasis frequency. Drag to adjust or double-click to type in Hz.",
+            L"Push highs into the Amplifier, then undo the shelf. Ctrl-click for flat."
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
         a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,403,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.3.0",841,403,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   Preview",841,403,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;

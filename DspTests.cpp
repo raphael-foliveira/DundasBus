@@ -8,13 +8,37 @@ void check(bool pass,const char* msg){
 void configure(Engine& e,Values v,double rate=48000){ e.reset(rate);e.set(v); }
 int main(){
     Engine e;
-    const auto center=balancedTubes(.5),old=tube::parameters(50,50);
-    check(center.a==old.a && center.b==old.b && center.g==old.g,"50/50 is the original pair");
-    for(int i=0;i<=100;++i){
-        auto t=balancedTubes(.01*i);
-        check(std::abs(t.a*t.b*t.g-old.g)<2.e-7,"balance holds small-signal gain");
+    // Emphasis affects the nonlinear difference only.
+    for(int stage:{sumOn,ampOn}){
+        auto measure=[&](double level,double frequency,double emphasis,double biasValue){
+            auto v=defaults;
+            v[sumOn]=v[ampOn]=v[compOn]=v[oversampling]=0;v[stage]=1;
+            v[sumDrive]=v[ampDrive]=specs[ampDrive].norm(0);
+            v[sumGain]=v[ampGain]=specs[ampGain].norm(emphasis);v[bias]=biasValue;
+            configure(e,v);
+            double energy=0,dc=0,second=0,quadrature=0;
+            for(int i=0;i<48000;i++){
+                const double phase=2*pi*frequency*i/48000;
+                const double y=e.process({level*std::sin(phase),0},1)[0];
+                if(i>=24000){
+                    energy+=y*y;dc+=y;
+                    second+=y*std::sin(2*phase);quadrature+=y*std::cos(2*phase);
+                }
+            }
+            check(std::abs(dc/24000)<1.e-6,"no residual DC");
+            return Pair{std::sqrt(energy/12000)/level,std::hypot(second,quadrature)/12000};
+        };
+        for(double emphasis:{-12.,0.,12.}){
+            for(double hz:{80.,1000.,8000.})
+                check(std::abs(measure(1.e-5,hz,emphasis,0)[0]-1)<1.e-7,"linear response stays flat");
+        }
+        check(measure(.35,8000,9,0)[0]<measure(.35,8000,0,0)[0]-.04,"positive emphasis raises saturation");
+        check(measure(.35,8000,-9,0)[0]>measure(.35,8000,0,0)[0],"negative emphasis reduces saturation");
+        if(stage==ampOn){
+            check(measure(.7,1000,0,0)[1]<1.e-8,"symmetric Tanh");
+            check(measure(.7,1000,0,.6)[1]>.01,"bias adds even harmonics");
+        }
     }
-    check(balancedTubes(0).a==tube::parameters(65,35).a && balancedTubes(1).b==tube::parameters(35,65).b,"tube endpoints");
     {
         Engine reference;
         auto settings=defaults;
@@ -26,7 +50,7 @@ int main(){
             for(int j=0;j<5600;j++){
                 if(j==900) check(e.peaks.summing==0 && e.peaks.amplifier==0,"silent meters");
                 if(j==2000 || j==3600){
-                    settings[balance]=j==2000?0:1;
+                    settings[bias]=j==2000?0:1;
                     e.set(settings);reference.set(settings);
                 }
                 Pair x{0,j<900?0:.6*std::sin(j*.17)};
@@ -41,7 +65,7 @@ int main(){
                 check((e.peaks.summing>0)==(off==ampOn) &&
                       (e.peaks.amplifier>0)==(off==sumOn),"independent LED bypass");
             }
-            settings[balance]=.5;
+            settings[bias]=.5;
         }
         e.watchPeaks=false;
     }
@@ -75,7 +99,7 @@ int main(){
     auto v=defaults;
     v[sumOn]=v[ampOn]=v[scHP]=v[knee]=0;
     v[threshold]=specs[threshold].norm(-16);
-    v[attack]=.8;v[release]=0;
+    v[attack]=specs[attack].norm(10);v[release]=specs[release].norm(100);
     for(int id:{ratio,attack,release}){
         check(!specs[id].steps() && hostValue(id,.667)==.667,"continuous VST3 automation");
         for(int i=0;i<=1000;i++){
@@ -83,39 +107,37 @@ int main(){
             check(std::abs(specs[id].norm(plain(id,n))-n)<1.e-12,"continuous range round trip");
         }
     }
-    check(plain(ratio,.5)==4 && plain(attack,.8)==10 && plain(release,.75)==1200 &&
-          plain(release,1)==autoReleaseMs,"legacy knob positions");
+    check(plain(ratio,0)==1 && plain(attack,1)==100 && plain(release,1)==1000,"compressor ranges");
     check(hostValue(oversampling,.667)==1,"VST3 choice bins");
     configure(e,v);
     for(int i=0;i<48000;i++){
         double x=std::sin(i*pi/24)*gain(-6);
         auto y=e.process({x,-.125*x},2);
         check(y[1]==-.125*y[0],"linked gain, including inverted stereo");
-        if(i==500)check(e.detector.gr>1.95 && e.detector.gr<2.2,"attack timing");
+        if(i==500)check(e.detector.gr>4.6 && e.detector.gr<4.9,"attack timing");
     }
     check(std::abs(e.detector.gr-5)<.001,"2:1 plateau");
     for(int i=0;i<4800;i++)e.process({},2);
-    check(e.detector.gr>1.42 && e.detector.gr<1.51,"100 ms release");
-    // 1 kHz tone bursts, reference measured at RF-BUS threshold 0, auto gain off.
+    check(e.detector.gr>3.4 && e.detector.gr<3.7,"100 ms release");
+    // Compare short and sustained 1 kHz bursts with Pro-C 3 Bus at 2:1.
     for(int sr:{48000,96000}){
-        auto burst=[&](double r,double t,int length,int recovery){
-            VCA detector;
-            detector.setup(sr);detector.set(r,10,t);
+        auto burst=[&](int length,int recovery){
+            Dynamics detector;
+            detector.setup(sr);detector.set(10,100);
             for(int i=0;i<sr*(length+recovery)/1000;i++){
-                double x=i<sr*length/1000?gain(-12)*std::sin(2000*pi*i/sr):0;
-                detector.tick({x,x},2,0,-22,6);
+                double x=i<sr*length/1000?gain(-6)*std::sin(2000*pi*i/sr):0;
+                detector.tick({x,x},2,0,-16,.5,6);
             }
             return detector.gr;
         };
-        const auto near=[](double a,double b){return std::abs(a-b)<.25;};
-        check(near(burst(2,100,500,0),5.75) && near(burst(4,100,500,0),5.05) &&
-              near(burst(10,100,500,0),4.59),"ratio-dependent steady reduction");
-        check(near(burst(2,100,10,0),2.30) && near(burst(4,100,10,0),2.81) &&
-              near(burst(10,100,10,0),3.53),"ratio-dependent attack");
-        check(near(burst(2,300,500,100),2.65) && near(burst(2,600,500,100),4.43) &&
-              near(burst(2,1200,500,100),5.82),"manual release timing");
-        check(burst(2,autoReleaseMs,30,500)<.5 && burst(2,autoReleaseMs,1500,500)>4,
-              "Auto distinguishes short hits and sustained material");
+        const auto near=[](double a,double b){return std::abs(a-b)<.2;};
+        check(near(burst(10,0),4.69),"Bus attack");
+        check(near(burst(30,100),1.30) && near(burst(1000,100),3.53),"program release");
+        check(near(burst(30,500),.23) && near(burst(1000,500),1.22),"release tails");
+    }
+    for(double r:{1.,1.5,2.,3.,4.,10.}){
+        check(Dynamics::reduction(-3,1-1/r,6)==0,"knee start");
+        check(std::abs(Dynamics::reduction(10,1-1/r,6)-10*(1-1/r))<1.e-9,"ratio above knee");
     }
     v[scHP]=specs[scHP].norm(200);
     configure(e,v);
@@ -134,6 +156,8 @@ int main(){
             if(i%479==0){
                 v=defaults;v[oversampling]=(i%3)*.5;
                 v[ampOn]=i%2;v[sumOn]=(i/3)%2;v[clipOn]=(i/5)%2;
+                v[bias]=(i%71)/70.;v[sumGain]=(i/9)%2;v[ampGain]=(i/7)%2;
+                v[sumHz]=(i/11)%2;v[ampHz]=(i/13)%2;
                 v[bypass]=(i/7)%2;v[ampDrive]=(i/13)%2;
                 v[ratio]=(i%131)/130.;v[attack]=(i%237)/236.;v[release]=(i%113)/112.;
                 e.set(v);

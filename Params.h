@@ -9,17 +9,16 @@ namespace dundasbus {
 // Append only. Preset files and DAW automation use these IDs.
 enum Id {
     bypass, inputTrim, sumOn, sumDrive, compOn, threshold, ratio, attack, release,
-    knee, scHP, makeup, mix, ampOn, ampDrive, lift, clipOn, ceiling, widthPct,
-    outputTrim, oversampling, balance, parameterCount
+    knee, scHP, makeup, mix, ampOn, ampDrive, bias, clipOn, ceiling, widthPct,
+    outputTrim, oversampling,
+    sumEmph, sumHz, sumGain, ampEmph, ampHz, ampGain, parameterCount
 };
 using Values = std::array<double,parameterCount>;
-constexpr double autoReleaseMs=2001; // The clockwise endpoint is reserved for Auto.
 struct Spec {
     std::string title, unit;
     double low, high, initial;
     std::vector<std::string> options{};
-    // Interpolate between the old switch positions so saved settings and
-    // automation at those positions still address the same values.
+    // Evenly spaced knob marks, with continuous travel between them.
     std::vector<double> marks{};
     int steps() const { return options.empty()?0:int(options.size())-1; }
     double plain(double n) const {
@@ -43,22 +42,27 @@ inline const Spec specs[parameterCount]={
     {"Summing Drive","dB",-24,12,-9},
     {"Compressor","",0,1,1,{"Off","On"}},
     {"Threshold","dB",-48,0,-12},
-    {"Ratio",":1",2,10,2,{},{2,4,10}},
-    {"Attack","ms",.1,30,30,{},{.1,.3,1,3,10,30}},
-    {"Release","ms",100,autoReleaseMs,autoReleaseMs,{},{100,300,600,1200,autoReleaseMs}},
+    {"Ratio",":1",1,10,2,{},{1,1.5,2,3,4,6,10}},
+    {"Attack","ms",.1,100,30,{},{.1,.3,1,3,10,30,100}},
+    {"Release","ms",20,1000,100,{},{20,50,100,200,400,600,1000}},
     {"Knee","dB",0,18,6},
     {"Sidechain HPF","Hz",0,300,80},
     {"Makeup","dB",-12,18,0},
     {"Compressor Mix","%",0,100,100},
     {"Amplifier","",0,1,1,{"Off","On"}},
     {"Amplifier Drive","dB",-24,12,-12},
-    {"HF Lift","",0,1,0,{"Off","On"}},
+    {"Amplifier Bias","%",0,100,0},
     {"Clipper","",0,1,0,{"Off","On"}},
     {"Clip Threshold","dBFS",-24,0,-1},
     {"Clip Knee","%",0,100,10},
     {"Output","dB",-24,24,0},
     {"Oversampling","",0,2,2,{"Off","2x","4x"}},
-    {"Balance (Triode)","%",35,65,50}
+    {"Summing Emphasis","",0,1,1,{"Off","On"}},
+    {"Summing Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
+    {"Summing Emphasis Gain","dB",-12,12,0},
+    {"Amplifier Emphasis","",0,1,1,{"Off","On"}},
+    {"Amplifier Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
+    {"Amplifier Emphasis Gain","dB",-12,12,0}
 };
 inline double snap(int id,double n) {
     int s=specs[id].steps();
