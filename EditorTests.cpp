@@ -1,0 +1,209 @@
+// Load the actual x64 binary into a hidden window and exercise the native editor.
+#include "Params.h"
+#include "ReductionMeter.h"
+#include "Plugin.h"
+#include "public.sdk/source/vst/hosting/hostclasses.h"
+#include "public.sdk/source/vst/hosting/parameterchanges.h"
+#include "public.sdk/source/common/memorystream.h"
+#include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/base/keycodes.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <cstdio>
+#include <cstring>
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+using namespace dundasbus;
+
+void require(bool ok,const char* name)
+{
+    if (!ok) { std::fprintf(stderr,"Failed: %s\n",name); std::exit(1); }
+}
+
+struct TestHandler final : IComponentHandler {
+    IAudioProcessor* audio=nullptr;
+    int restarts=0;
+    uint32 delay=0;
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API queryInterface(const TUID,void** out) override { *out=nullptr; return kNoInterface; }
+    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID,ParamValue) override { return kResultOk; }
+    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32 flags) override {
+        if (flags & kLatencyChanged) {
+            ++restarts;
+            delay=audio->getLatencySamples();
+        }
+        return kResultOk;
+    }
+};
+
+struct TestFrame : IPlugFrame {
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+    tresult PLUGIN_API queryInterface(const TUID,void** out) override { *out=nullptr; return kNoInterface; }
+    tresult PLUGIN_API resizeView(IPlugView* view,ViewRect* size) override {
+        if (view->checkSizeConstraint(size)!=kResultTrue) return kResultFalse;
+        return view->onSize(size);
+    }
+};
+
+int wmain(int argc,wchar_t** argv)
+{
+    require(argc>=2,"binary path");
+    {
+        ReductionMeter meter;
+        require(!meter.update(0,0) && ReductionMeter::deflection(0)==0 &&
+                ReductionMeter::deflection(25)==1,"GR scale endpoints");
+        for (int db=1;db<=20;++db)
+            require(ReductionMeter::deflection(db)>ReductionMeter::deflection(db-1),"GR tick order");
+        meter.update(6,.04);
+        const double struck=meter.position;
+        require(struck>0 && struck<ReductionMeter::deflection(6),"needle responds to a short hit");
+        for (int i=2;i<=25;++i) meter.update(6,i*.04);
+        require(meter.position==ReductionMeter::deflection(6),"needle settles on calibrated tick");
+        meter.update(0,1.04);
+        require(meter.position>struck,"needle returns more slowly than it rises");
+        for (int i=27;i<=55;++i) meter.update(0,i*.04);
+        require(meter.position==0 && !meter.update(0,2.4),"needle comes to rest");
+    }
+    {
+        MeterPort port;
+        port.publish({.125,.75,.5});
+        port.publish({.5,.25,.375});
+        const auto levels=port.consume();
+        require(levels.left==.5 && levels.right==.75 && levels.vu==.375,
+                "per-channel maxima and most recent VU");
+        const auto empty=port.consume();
+        require(empty.left==0 && empty.right==0 && empty.vu<0,"meter poll consumes peaks");
+        PeakDisplay led;
+        led.update(1.2,0);
+        led.update(0,.79);
+        require(led.held>0 && led.level<0,"overload holds while bar falls");
+        led.update(0,.81);
+        require(led.held<0,"overload clears after 800 ms");
+    }
+    auto lib=LoadLibraryW(argv[1]);
+    require(lib,"load module");
+    auto init=reinterpret_cast<bool(*)()>(GetProcAddress(lib,"InitDll"));
+    auto quit=reinterpret_cast<bool(*)()>(GetProcAddress(lib,"ExitDll"));
+    auto factory=reinterpret_cast<IPluginFactory*(*)()>(GetProcAddress(lib,"GetPluginFactory"));
+    require(init && quit && factory && init(),"entry points");
+    auto f=factory();
+    PClassInfo info{};
+    require(f && f->getClassInfo(1,&info)==kResultOk,"factory");
+    IEditController* ctl=nullptr;
+    require(f->createInstance(info.cid,IEditController::iid,(void**)&ctl)==kResultOk,"controller");
+    HostApplication host;
+    require(ctl->initialize(&host)==kResultOk,"init");
+    require(f->getClassInfo(0,&info)==kResultOk,"audio class");
+    IComponent* component=nullptr;
+    require(f->createInstance(info.cid,IComponent::iid,(void**)&component)==kResultOk,"component");
+    require(component->initialize(&host)==kResultOk,"audio init");
+    IAudioProcessor* audio=nullptr;
+    IConnectionPoint *pc=nullptr,*cc=nullptr;
+    require(component->queryInterface(IAudioProcessor::iid,(void**)&audio)==kResultOk &&
+            component->queryInterface(IConnectionPoint::iid,(void**)&pc)==kResultOk &&
+            ctl->queryInterface(IConnectionPoint::iid,(void**)&cc)==kResultOk,"interfaces");
+    pc->connect(cc); cc->connect(pc);
+
+    require(audio->getLatencySamples()==120,"fixed latency");
+    auto snapshot=owned(new MemoryStream);
+    require(component->getState(snapshot)==kResultOk,"save state");
+    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
+    ctl->setParamNormalized(compOn,0);
+    require(ctl->setComponentState(snapshot)==kResultOk && ctl->getParamNormalized(compOn)==1,"restore");
+    TestHandler handler;
+    handler.audio=audio;
+    ctl->setComponentHandler(&handler);
+    require(ctl->getParameterCount()==parameterCount,"count");
+    auto view=ctl->createView(ViewType::kEditor);
+    HWND parent=CreateWindowExW(0,L"STATIC",L"Host",WS_POPUP,0,0,992,432,nullptr,nullptr,nullptr,nullptr);
+    require(parent && view && view->attached(parent,kPlatformTypeHWND)==kResultOk,"attach");
+    auto child=GetWindow(parent,GW_CHILD);
+    require(child,"child");
+    auto render=[&](const wchar_t* path=nullptr){
+        RECT rc{};
+        GetClientRect(child,&rc);
+        Gdiplus::Bitmap image(rc.right,rc.bottom,PixelFormat32bppRGB);
+        {
+            Gdiplus::Graphics g(&image);
+            auto dc=g.GetHDC();
+            SendMessageW(child,WM_PRINTCLIENT,WPARAM(dc),PRF_CLIENT);
+            g.ReleaseHDC(dc);
+        }
+        if (path) {
+            CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+            require(image.Save(path,&png)==Gdiplus::Ok,"save preview");
+        }
+    };
+    render(argc>2?argv[2]:nullptr);
+    auto click=[&](int x,int y,UINT flags=0){
+        SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON|flags,MAKELPARAM(x,y));
+        SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(x,y));
+    };
+    click(730,108);
+    require(ctl->getParamNormalized(clipOn)==1,"enable clipper");
+    click(730,108,MK_CONTROL);
+    require(ctl->getParamNormalized(clipOn)==0,"reset clipper");
+    click(565,42);
+    require(ctl->getParamNormalized(oversampling)==0,"OS off");
+    click(664,42);
+    require(ctl->getParamNormalized(oversampling)==1,"OS 4x");
+    SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,212));
+    SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(218,252));
+    SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(218,252));
+    require(ctl->getParamNormalized(threshold)<.6,"drag threshold");
+    SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(218,212));
+    for(auto k:std::wstring(L"-18\r"))SendMessageW(child,WM_CHAR,k,0);
+    require(ctl->getParamNormalized(threshold)==.625,"type threshold");
+    click(218,212,MK_CONTROL);
+    require(ctl->getParamNormalized(threshold)==.75,"reset threshold");
+    ProcessSetup setup{kRealtime,kSample32,512,48000.};
+    require(audio->setupProcessing(setup)==kResultOk && component->setActive(true)==kResultOk,"setup");
+    audio->setProcessing(true);
+    float left[512]{},right[512]{},out1[512]{},out2[512]{};
+    float* src[]={left,right};float* dst[]={out1,out2};
+    AudioBusBuffers in{},out{};
+    in.numChannels=out.numChannels=2;in.channelBuffers32=src;out.channelBuffers32=dst;
+    ProcessData data{};
+    data.numSamples=512;data.numInputs=data.numOutputs=1;data.inputs=&in;data.outputs=&out;
+    for(int k=0;k<80;k++){
+        for(int j=0;j<512;j++){
+            int n=k*512+j;
+            left[j]=.62f*std::sin(n*.071f);right[j]=.49f*std::sin(n*.089f);
+        }
+        require(audio->process(data)==kResultOk,"process");
+        if(k%8==0)SendMessageW(child,WM_TIMER,1,0);
+    }
+    auto* controller=static_cast<IEditController*>(ctl);
+    require(controller!=nullptr && std::isfinite(out2[500]) && std::abs(out2[500])<.5f,"compression");
+    SendMessageW(child,WM_TIMER,1,0);
+    render(argc>3?argv[3]:nullptr);
+    audio->setProcessing(false);component->setActive(false);
+    ViewRect r(0,0,1240,5);
+    require(view->checkSizeConstraint(&r)==kResultTrue && r.getHeight()==540,"aspect");
+    require(view->onSize(&r)==kResultOk,"resize");
+    render(argc>4?argv[4]:nullptr);
+    ctl->setComponentHandler(nullptr);
+    require(view->removed()==kResultOk,"detach");
+    view->release();
+    DestroyWindow(parent);
+    pc->disconnect(cc);
+    cc->disconnect(pc);
+    cc->release(); pc->release(); audio->release();
+    component->terminate();
+    component->release();
+    ctl->terminate();
+    ctl->release();
+    f->release();
+    quit();
+    FreeLibrary(lib);
+    std::puts("Editor smoke test passed.");
+}
