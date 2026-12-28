@@ -19,8 +19,8 @@ using namespace Gdiplus;
 
 namespace dundasbus {
 namespace {
-constexpr int width=992,height=432;
-constexpr wchar_t windowClass[]=L"DundasBusPreview_5C2FA902";
+constexpr int width=992,height=500;
+constexpr wchar_t windowClass[]=L"DundasBusEditor_45DE16C2";
 const ViewRect initialRect(0,0,width,height);
 const Color back(15,19,26), panel(25,31,41), field(34,42,54), edge(49,60,75),
             white(238,244,249), dim(164,178,196), muted(110,128,149),
@@ -324,8 +324,8 @@ private:
         }
         return DefWindowProcW(h,msg,w,l);
     }
-    static constexpr float extraHeight=-245,railMid=918, barTop=125;
-    float pitch() const { return (483+extraHeight)/66; }
+    static constexpr float panelHeight=height-112,railMid=918,barTop=125,barEnd=height-69;
+    float pitch() const { return (barEnd-barTop)/66; }
     static float railX(int stage) { return railMid+(stage?36:-36); }
     static float vuX(int stage) { return 280+161*stage; }
     static float vuAngle(double position) {
@@ -358,9 +358,9 @@ private:
         for(int sign:{-1,1}) a.line(cx+29*sign,50,cx+39*sign,50,fade(ink,100));
     }
     void railFace(Art a) {
-        const float floor=608+extraHeight,step=pitch();
-        a.box(858,80,120,565+extraHeight,Color(18,24,32),Color(55,65,76),16);
-        a.box(861,83,114,559+extraHeight,Color(12,15,19),Color(5,7,10),12);
+        const float floor=barEnd,step=pitch();
+        a.box(858,80,120,panelHeight,Color(18,24,32),Color(55,65,76),16);
+        a.box(861,83,114,panelHeight-6,Color(12,15,19),Color(5,7,10),12);
         for(int stage:{0,1}) {
             const float x=railX(stage);
             a.text(stage?L"OUT":L"IN",x-17,88,34,20,12,white,true);
@@ -523,7 +523,8 @@ private:
         arc(.622f,130.f,308.f,fade(porcelain,16),.86f);
         slot(.164f,.855f,.165f*r,ink);
         slot(.19f,.84f,.11f*r,ivory);
-        const int ticks=specs[id].marks.empty()?specs[id].steps():int(specs[id].marks.size())-1;
+        const int ticks=specs[id].marks.empty() || id==sumHz || id==ampHz
+            ?specs[id].steps():int(specs[id].marks.size())-1;
         if(ticks>1){
             for(int i=0;i<=ticks;i++)spoke(270.f*i/ticks,r+1,r+4,ivory,1.2f);
         }else spoke(135,r+1,r+3,ivory,1.1f);
@@ -556,7 +557,7 @@ private:
     }
     void section(Art a,int id,float x,float w,const Str& label,Color tint){
         bool active=v[id]>.5 && v[bypass]<.5;
-        a.box(x,80,w,320,panel,edge,16);
+        a.box(x,80,w,panelHeight,panel,edge,16);
         a.line(x+12,80,x+w-12,80,active?tint:muted,2);
         constexpr float y=121.f;
         a.power(x+21,y,active?tint:muted);
@@ -610,16 +611,20 @@ private:
         compact(amp?bias:sumDrive,296,amp?L"Bias":L"Drive",tint);
         const int toggle=amp?ampEmph:sumEmph;
         const bool on=v[toggle]>.5;
-        keyFace(a,x-60,351,48,37,on);
-        a.text(L"Emph",x-60,351,48,37,11.5f,keyText(on),true);
-        zones.push_back({toggle,-1,{x-60,351,48,37}});
-        for(int j=0;j<2;++j){
-            const int id=j?(amp?ampGain:sumGain):(amp?ampHz:sumHz);
-            const float y=347+23.f*j;
-            a.box(x-8,y,69,21,field,hover==id?tint:edge,5);
-            a.text(readout(id),x-9,y,71,21,11.5f,typing==id?white:on?tint:muted,true);
-            zones.push_back({id,-1,{x-8,y,69,21}});
-        }
+        // The whole heading toggles this stage's shelves without moving either knob.
+        const Color accent=on?tint:muted;
+        a.line(x-56,347,x+56,347,edge);
+        a.power(x-40,364,accent);
+        a.text(L"Emphasis",x-29,353,72,22,12,hover==toggle?white:on?dim:muted,true);
+        zones.push_back({toggle,-1,{x-62,346,124,30}});
+        auto emphasisKnob=[&](int id,float cx,const Str& label){
+            a.text(label,cx-31,376,62,18,11,on?dim:muted,true);
+            dial(a,cx,414,16,id,accent);
+            a.text(readout(id),cx-32,435,64,19,11,typing==id?white:accent,true);
+            zones.push_back({id,-1,{cx-31,376,62,81}});
+        };
+        emphasisKnob(amp?ampHz:sumHz,x-32,L"Freq");
+        emphasisKnob(amp?ampGain:sumGain,x+32,L"Gain");
     }
     void paintControls(Art a){
         zones.clear();header(a);
@@ -629,18 +634,18 @@ private:
         section(a,clipOn,710,138,L"Clipper",salmon);
         grTransform(a,true);
         saturationControls(a,85,false,gold);
-        knob(a,threshold,218,212,L"Threshold",ice);
-        knob(a,ratio,311,212,L"Ratio",ice);
-        knob(a,attack,404,212,L"Attack",ice);
-        knob(a,dundasbus::release,497,212,L"Release",ice);
-        knob(a,knee,218,334,L"Knee",ice);
-        knob(a,scHP,311,334,L"SC HPF",ice);
-        knob(a,makeup,404,334,L"Makeup",ice);
-        knob(a,mix,497,334,L"Mix",ice);
+        knob(a,threshold,218,232,L"Threshold",ice);
+        knob(a,ratio,311,232,L"Ratio",ice);
+        knob(a,attack,404,232,L"Attack",ice);
+        knob(a,dundasbus::release,497,232,L"Release",ice);
+        knob(a,knee,218,382,L"Knee",ice);
+        knob(a,scHP,311,382,L"SC HPF",ice);
+        knob(a,makeup,404,382,L"Makeup",ice);
+        knob(a,mix,497,382,L"Mix",ice);
         saturationControls(a,631,true,lilac);
         auto clipTint=v[clipOn]>.5?salmon:muted;
-        knob(a,ceiling,779,212,L"Threshold",clipTint);
-        knob(a,widthPct,779,334,L"Knee",clipTint);
+        knob(a,ceiling,779,232,L"Threshold",clipTint);
+        knob(a,widthPct,779,382,L"Knee",clipTint);
         static constexpr const wchar_t* help[]={
             L"Power switches between the full chain and the latency-matched input.",
             L"Input trim feeds all four stages and stays active when Summing is off.",
@@ -657,24 +662,26 @@ private:
             L"Blend compression only. Both paths pass through the amplifier and clipper.",
             L"Amplifier LED shows peak rounding. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Drive the Tanh curve. An inverse trim compensates the input gain.",
-            L"Bias reduces positive headroom and adds even harmonics. 0% keeps both halves symmetrical.",
+            L"", // Retired HF Lift
             L"Clipper LED shows peak reduction. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Internal clipping threshold. Filtering and output gain can raise peaks above this value.",
             L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
             L"Oversample all three nonlinear stages. Latency stays at 60 samples.",
-            L"Compare Summing with and without emphasis. Zero gain is neutral.",
+            L"", // Retired tube balance
+            L"Bias reduces positive headroom and adds even harmonics. 0% keeps both halves symmetrical.",
+            L"Click Emphasis to bypass both Summing shelves. The knobs keep their settings.",
             L"Summing emphasis frequency. Drag to adjust or double-click to type in Hz.",
             L"Push highs into Summing, then undo the shelf. Ctrl-click for flat.",
-            L"Compare Amplifier with and without emphasis. Zero gain is neutral.",
+            L"Click Emphasis to bypass both Amplifier shelves. The knobs keep their settings.",
             L"Amplifier emphasis frequency. Drag to adjust or double-click to type in Hz.",
             L"Push highs into the Amplifier, then undo the shelf. Ctrl-click for flat."
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
         a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
-               18,403,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   Preview",841,403,142,26,11.5f,muted,true);
+               18,height-29,824,26,11.8f,dim,false,false);
+        a.text(L"DundasBus   0.4.0",841,height-29,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;

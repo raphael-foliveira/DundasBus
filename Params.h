@@ -9,8 +9,8 @@ namespace dundasbus {
 // Append only. Preset files and DAW automation use these IDs.
 enum Id {
     bypass, inputTrim, sumOn, sumDrive, compOn, threshold, ratio, attack, release,
-    knee, scHP, makeup, mix, ampOn, ampDrive, bias, clipOn, ceiling, widthPct,
-    outputTrim, oversampling,
+    knee, scHP, makeup, mix, ampOn, ampDrive, retiredLift, clipOn, ceiling, widthPct,
+    outputTrim, oversampling, retiredBalance, bias,
     sumEmph, sumHz, sumGain, ampEmph, ampHz, ampGain, parameterCount
 };
 using Values = std::array<double,parameterCount>;
@@ -51,12 +51,14 @@ inline const Spec specs[parameterCount]={
     {"Compressor Mix","%",0,100,100},
     {"Amplifier","",0,1,1,{"Off","On"}},
     {"Amplifier Drive","dB",-24,12,-12},
-    {"Amplifier Bias","%",0,100,0},
+    {"HF Lift (retired)","",0,1,0},
     {"Clipper","",0,1,0,{"Off","On"}},
     {"Clip Threshold","dBFS",-24,0,-1},
     {"Clip Knee","%",0,100,10},
     {"Output","dB",-24,24,0},
     {"Oversampling","",0,2,2,{"Off","2x","4x"}},
+    {"Balance (retired)","%",35,65,50},
+    {"Amplifier Bias","%",0,100,0},
     {"Summing Emphasis","",0,1,1,{"Off","On"}},
     {"Summing Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
     {"Summing Emphasis Gain","dB",-12,12,0},

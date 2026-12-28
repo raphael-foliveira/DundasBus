@@ -1,12 +1,27 @@
-# DundasBus Preview
+# DundasBus 0.4.0
 
-An experimental Windows x64 VST3 for comparing a simpler signal path with DundasBus 0.3.0. It has a separate plug-in ID and saves its own state. You can keep both installed.
+Windows x64 VST3 mix bus processor for mono and stereo tracks, with 32-bit and 64-bit audio support.
 
-![DundasBus Preview](DundasBus.png)
+![DundasBus with independent emphasis knobs](DundasBus.png)
 
-## Audition
+## New in 0.4.0
 
-Copy the entire `DundasBusPreview.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` and rescan in your DAW. Search for **DundasBus Preview**. For a level-matched comparison, use the same source, listen to one instance at a time, and adjust Output. The sections run in the order shown.
+- **Summing and Amplifier** each have small Freq and Gain knobs. Click the Emphasis heading to bypass either pair without losing its settings.
+- **Compressor** has a conventional threshold, ratio and knee, with attack and release informed by measurements of Pro-C 3 Bus. Short hits recover faster than sustained material.
+- **Amplifier** replaces the two tube stages with a Tanh curve and a continuous Bias control.
+- Latency drops from 120 to 60 samples at every oversampling setting.
+
+## Install or upgrade
+
+Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.4.0/DundasBus-0.4.0-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
+
+Older released versions use the same plug-in ID. Saved compressor settings are converted to the new ranges. Auto becomes 100 ms and releases longer than 1000 ms become 1000 ms. HF Lift and tube Balance are retired. Bias and emphasis gain start at zero. Existing mixes will sound different. Check any Ratio, Attack and Release automation because their normalized ranges changed. Save a project copy before upgrading.
+
+The experimental **DundasBus Preview** had a separate plug-in ID. Replace Preview instances manually and copy their settings before removing that bundle.
+
+## Signal path
+
+For a level-matched comparison, adjust Output to match bypass. The sections run in the order shown.
 
 1. **Summing** rounds peaks with the cubic curve. Input is a global trim and stays active when Summing is off.
 2. **Compressor** applies the same gain to both channels. Try 2:1, 30 ms attack, 100 ms release and 6 dB knee. Adjust Threshold for 1–3 dB reduction. A 1:1 ratio produces zero compression. Knee controls the transition width around Threshold. Sidechain HPF changes only detection. Makeup affects the compressed signal before Mix.
@@ -15,7 +30,7 @@ Copy the entire `DundasBusPreview.vst3` folder to `%LOCALAPPDATA%\Programs\Commo
 
 ## Emphasis
 
-Summing and Amplifier each have an independent pair of shelving filters. Drag the frequency and gain values vertically. Double-click to type frequency in Hz or gain in dB. Click **Emph** to compare with the shelves bypassed. Both default to 0 dB gain.
+Summing and Amplifier each have an independent pair of shelving filters. Drag the Freq and Gain knobs vertically or use the mouse wheel. Double-click to type frequency in Hz or gain in dB. Click **Emphasis** to compare with the shelves bypassed. Each pair defaults to 3.5 kHz and 0 dB. Frequency spans 100 Hz to 16 kHz and gain spans ±12 dB.
 
 Try +3 dB at 3.5 kHz on Summing to round bright transients earlier, or −3 dB on Amplifier to ease off the highs. Each stage boosts or cuts the highs going into the curve and applies the inverse filter to the distortion it adds. Quiet signals remain flat. Loud sounds in one band can still affect other bands because each stage uses one full-band curve.
 
@@ -44,6 +59,6 @@ ctest --test-dir build -C Release --output-on-failure
 The SDK runs its validator during the plug-in build. The resulting bundle is under `build/VST3/Release`. SignalPath checks the engine and Editor loads the binary in a hidden native host. To render the editor, append paths for the idle, running, enlarged and emphasis PNGs to the EditorTests command.
 
 ```powershell
-.\build\Release\EditorTests.exe .\build\VST3\Release\DundasBusPreview.vst3\Contents\x86_64-win\DundasBusPreview.vst3 idle.png meters.png large.png clipper.png
+.\build\Release\EditorTests.exe .\build\VST3\Release\DundasBus.vst3\Contents\x86_64-win\DundasBus.vst3 idle.png meters.png large.png clipper.png
 ```
 

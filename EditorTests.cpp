@@ -137,6 +137,23 @@ int wmain(int argc,wchar_t** argv)
     handler.audio=audio;
     ctl->setComponentHandler(&handler);
     require(ctl->getParameterCount()==parameterCount,"count");
+    for(int version:{1,2,3}){
+        auto legacy=owned(new MemoryStream);
+        Values values=defaults;
+        values[ratio]=.5;values[attack]=.8;values[release]=version==3?.25:1;
+        values[retiredLift]=1;values[retiredBalance]=.8;
+        legacy->write(&version,sizeof(version),nullptr);
+        legacy->write(values.data(),sizeof(double)*(version==1?21:22),nullptr);
+        legacy->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(legacy)==kResultOk &&
+                plain(ratio,ctl->getParamNormalized(ratio))==4 &&
+                plain(attack,ctl->getParamNormalized(attack))==10 &&
+                plain(release,ctl->getParamNormalized(release))==(version==3?300:100) &&
+                ctl->getParamNormalized(bias)==0 && ctl->getParamNormalized(sumGain)==.5 &&
+                ctl->getParamNormalized(ampGain)==.5,"migrate old dynamics and start with neutral emphasis");
+    }
+    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
+    require(ctl->setComponentState(snapshot)==kResultOk,"restore after migration");
     for(int id:{ratio,attack,release}){
         ParameterInfo pi{};
         require(ctl->getParameterInfo(id,pi)==kResultOk && pi.stepCount==0 &&
@@ -145,7 +162,7 @@ int wmain(int argc,wchar_t** argv)
                 "host follows marked range");
     }
     auto view=ctl->createView(ViewType::kEditor);
-    HWND parent=CreateWindowExW(0,L"STATIC",L"Host",WS_POPUP,0,0,992,432,nullptr,nullptr,nullptr,nullptr);
+    HWND parent=CreateWindowExW(0,L"STATIC",L"Host",WS_POPUP,0,0,992,500,nullptr,nullptr,nullptr,nullptr);
     require(parent && view && view->attached(parent,kPlatformTypeHWND)==kResultOk,"attach");
     auto child=GetWindow(parent,GW_CHILD);
     require(child,"child");
@@ -189,16 +206,21 @@ int wmain(int argc,wchar_t** argv)
     click(730,108,MK_CONTROL);
     require(ctl->getParamNormalized(clipOn)==0,"reset clipper");
     for(int id:{sumEmph,ampEmph}){
-        int x=id==sumEmph?48:595;
-        click(x,370);
+        int x=id==sumEmph?85:631;
+        click(x,364);
         require(ctl->getParamNormalized(id)==0,"bypass emphasis");
-        click(x,370);
+        click(x,364);
         require(ctl->getParamNormalized(id)==1,"enable emphasis");
     }
     for(int id:{sumHz,sumGain,ampHz,ampGain,bias}){
-        const int x=id==bias?631:id==sumHz || id==sumGain?110:660;
-        const int y=id==bias?296:id==sumHz || id==ampHz?357:380;
         const bool hz=id==sumHz || id==ampHz;
+        const int center=id==sumHz || id==sumGain?85:631;
+        const int x=id==bias?631:center+(hz?-32:32);
+        const int y=id==bias?296:414;
+        SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,y));
+        SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(x,y-12));
+        SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(x,y-12));
+        require(ctl->getParamNormalized(id)>defaults[id],"drag individual emphasis and bias knobs");
         SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,y));
         for(auto k:std::wstring(hz?L"4200\r":L"5\r"))SendMessageW(child,WM_CHAR,k,0);
         require(std::abs(plain(id,ctl->getParamNormalized(id))-(hz?4200:5))<1.e-6,"type emphasis and bias");
@@ -206,11 +228,11 @@ int wmain(int argc,wchar_t** argv)
         require(ctl->getParamNormalized(id)==defaults[id],"reset emphasis and bias");
     }
     auto typeValue=[&](int id,int x,const wchar_t* text,double expected){
-        SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,212));
+        SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,232));
         for(auto k:std::wstring(text))SendMessageW(child,WM_CHAR,k,0);
         require(std::abs(ctl->normalizedParamToPlain(id,ctl->getParamNormalized(id))-expected)<1.e-6,
                 "type continuous compressor value");
-        click(x,212,MK_CONTROL);
+        click(x,232,MK_CONTROL);
     };
     typeValue(ratio,311,L"2.75\r",2.75);
     typeValue(attack,404,L"7.6\r",7.6);
@@ -219,14 +241,14 @@ int wmain(int argc,wchar_t** argv)
     require(ctl->getParamNormalized(oversampling)==0,"OS off");
     click(664,42);
     require(ctl->getParamNormalized(oversampling)==1,"OS 4x");
-    SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,212));
-    SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(218,252));
-    SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(218,252));
+    SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,232));
+    SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(218,272));
+    SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(218,272));
     require(ctl->getParamNormalized(threshold)<.6,"drag threshold");
-    SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(218,212));
+    SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(218,232));
     for(auto k:std::wstring(L"-18\r"))SendMessageW(child,WM_CHAR,k,0);
     require(ctl->getParamNormalized(threshold)==.625,"type threshold");
-    click(218,212,MK_CONTROL);
+    click(218,232,MK_CONTROL);
     require(ctl->getParamNormalized(threshold)==.75,"reset threshold");
     ProcessSetup setup{kRealtime,kSample32,512,48000.};
     require(audio->setupProcessing(setup)==kResultOk && component->setActive(true)==kResultOk,"setup");
@@ -298,7 +320,7 @@ int wmain(int argc,wchar_t** argv)
     SendMessageW(child,WM_TIMER,1,0);
     audio->setProcessing(false);component->setActive(false);
     ViewRect r(0,0,1240,5);
-    require(view->checkSizeConstraint(&r)==kResultTrue && r.getHeight()==540,"aspect");
+    require(view->checkSizeConstraint(&r)==kResultTrue && r.getHeight()==625,"aspect");
     require(view->onSize(&r)==kResultOk,"resize");
     render(argc>4?argv[4]:nullptr);
     ctl->setComponentHandler(nullptr);

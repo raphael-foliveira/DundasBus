@@ -17,20 +17,32 @@ using namespace Steinberg::Vst;
 
 namespace dundasbus {
 
-const FUID processorId(0x5C2FA902,0x285D48AF,0x81BDC2D3,0x2A742DB7);
-const FUID controllerId(0x83A8B34E,0xF87B4512,0x978ADB14,0xCF444AE7);
-constexpr int32 stateVersion=1;
-constexpr char request[]="DundasBus Preview.Poll",response[]="DundasBus Preview.Meters";
+const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
+const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
+constexpr int32 stateVersion=4;
+constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
 
 static bool readState(IBStream* state,Values& v){
     if(!state)return false;
     IBStreamer s(state,kLittleEndian);
     int32 version=0;
-    if(!s.readInt32(version)||version!=stateVersion)return false;
+    if(!s.readInt32(version)||version<1||version>stateVersion)return false;
     v=defaults;
-    for(int i=0;i<parameterCount;i++){
+    const int count=version==1?retiredBalance:version<4?bias:parameterCount;
+    for(int i=0;i<count;i++){
         if(!s.readDouble(v[i]) || !std::isfinite(v[i]))return false;
         v[i]=snap(i,std::clamp(v[i],0.,1.));
+    }
+    if(version<4){
+        // Versions 1–3 share the same marks. Only v3 interpolates between them.
+        const Spec oldRatio{"","",2,10,2,{},{2,4,10}};
+        const Spec oldAttack{"","",.1,30,30,{},{.1,.3,1,3,10,30}};
+        const Spec oldRelease{"","",100,2001,2001,{},{100,300,600,1200,2001}};
+        v[ratio]=specs[ratio].norm(oldRatio.plain(v[ratio]));
+        v[attack]=specs[attack].norm(oldAttack.plain(v[attack]));
+        v[release]=v[release]==1?defaults[release]:specs[release].norm(oldRelease.plain(v[release]));
+        v[retiredLift]=defaults[retiredLift];
+        v[retiredBalance]=defaults[retiredBalance];
     }
     return true;
 }
@@ -303,7 +315,9 @@ tresult PLUGIN_API Controller::initialize(FUnknown* context)
         String128 title{}, unit{}, text{};
         UString(title,128).fromAscii(spec.title.c_str());
         UString(unit,128).fromAscii(spec.unit.c_str());
-        if (i==bypass)
+        if (i==retiredLift || i==retiredBalance)
+            parameters.addParameter(title,nullptr,0,defaults[i],ParameterInfo::kIsHidden|ParameterInfo::kIsReadOnly,i);
+        else if (i==bypass)
             parameters.addParameter(title,nullptr,1,0,ParameterInfo::kCanAutomate|ParameterInfo::kIsBypass,i);
         else if (spec.steps()) {
             auto* list=new StringListParameter(title,i,nullptr,ParameterInfo::kCanAutomate|ParameterInfo::kIsList);
@@ -363,10 +377,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus Preview", Vst::kDistributable, "Fx|Dynamics", "0.4.0", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.4.0", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Preview Controller", 0, "", "0.4.0", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.4.0", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 
