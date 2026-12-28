@@ -36,7 +36,7 @@ void designFir(std::array<double, taps>& fir)
         value /= sum;
 }
 
-// PeakShifter / DundasBus transfer curves. Apply oversampling to the
+// PeakShifter / DundaStrip transfer curves. Apply oversampling to the
 // nonlinear difference only. A linear path is a pure 20-sample delay.
 inline double cubic(double x,double drive){
     double z=std::clamp(x*drive,-1.5,1.5);
@@ -124,7 +124,15 @@ struct VCA {
         return gr;
     }
 };
-struct Peaks {double reduction=0,compression=0;};
+struct Peaks {double reduction=0,compression=0,summing=0,amplifier=0;};
+// These are two drive settings in series, not parallel wet percentages.
+// Keep the low-level gain fixed while moving the operating point.
+inline tube::Controls balancedTubes(double n){
+    const float t=float(plain(balance,n));
+    auto stages=tube::parameters(100.f-t,t);
+    stages.g=tbdata::gains[50][50]/(stages.a*stages.b);
+    return stages;
+}
 struct Engine {
     struct Channel {
         Delay<latency> raw;
@@ -134,7 +142,10 @@ struct Engine {
     } c[2];
     Delay<tube::delay> inverseGain;
     const Filters filters{};
-    const tube::Controls tubes=tube::parameters(50,50);
+    tube::Controls tubes=balancedTubes(.5);
+    // The tube curves precede the 40-sample decimation delay.
+    Delay<tube::delay/2> tubeTrim;
+    bool watchPeaks=false;
     LevelMeter inputMeter,outputMeter;
     VCA detector;
     Peaks peaks{};
@@ -162,6 +173,8 @@ struct Engine {
         double g=std::tan(pi*p(scHP)/rate);
         target[scHP]=g/(1+g);
         if(fresh){
+            tubes=balancedTubes(target[balance]);
+            tubeTrim.ring.fill(tubes.g);
             inverseGain.ring.fill(1./target[ampDrive]);
             for(auto& ch:c)ch.tubeAmp.prepare(rate,mode);
             now=target;fresh=false;ramp=0;
@@ -172,8 +185,10 @@ struct Engine {
     }
     Pair process(Pair x,int channels){
         if(ramp>0){
+            const double oldBalance=now[balance];
             if(--ramp==0)now=target;
             else for(int i=0;i<parameterCount;i++)now[i]+=step[i];
+            if(now[balance]!=oldBalance)tubes=balancedTubes(now[balance]);
         }
         const auto& v=now;
         Pair dry{},in{};
@@ -181,7 +196,10 @@ struct Engine {
             dry[i]=c[i].raw.push(x[i]);
             in[i]=std::clamp(x[i]*v[inputTrim],-256.,256.);
             x[i]=c[i].sum.run(in[i],mode,filters,v[sumOn]>0,[&](double z){
-                return blend(z,cubic(z,v[sumDrive]),v[sumOn]);
+                const double w=blend(z,cubic(z,v[sumDrive]),v[sumOn]);
+                if(watchPeaks && std::abs(z)>1.e-7)
+                    peaks.summing=std::max(peaks.summing,(1-w/z)*(1-v[bypass]));
+                return w;
             });
         }
         inputMeter.push(in[0],in[channels-1]);
@@ -189,12 +207,18 @@ struct Engine {
         peaks.compression=std::max(peaks.compression,gr*v[compOn]*(1-v[bypass]));
         const double cg=blend(1.,gain(-gr)*v[makeup],v[compOn]*v[mix]);
         const double trim=inverseGain.push(1./v[ampDrive]);
+        auto stages=tubes;
+        stages.g=float(tubeTrim.push(stages.g));
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
             double u=x[i]*cg;
             auto& amp=ch.tubeAmp;
             amp.setMode(mode);
-            float wet=amp.process<false>(float(u*v[ampDrive]),tubes);
+            auto& active=amp.engine[amp.current];
+            active.watchPeaks=watchPeaks && v[ampOn]>0;
+            float wet=amp.process<false>(float(u*v[ampDrive]),stages);
+            if(active.watchPeaks)
+                peaks.amplifier=std::max(peaks.amplifier,active.peakDrop*v[ampOn]*(1-v[bypass]));
             wet=amp.eq.process(wet,float(1-v[lift]));
             double colored=blend(ch.dry.push(u),wet*trim,v[ampOn]);
             double out=ch.last.run(colored,mode,filters,v[clipOn]>0,[&](double z){

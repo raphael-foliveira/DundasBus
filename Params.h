@@ -10,7 +10,7 @@ namespace dundasbus {
 enum Id {
     bypass, inputTrim, sumOn, sumDrive, compOn, threshold, ratio, attack, release,
     knee, scHP, makeup, mix, ampOn, ampDrive, lift, clipOn, ceiling, widthPct,
-    outputTrim, oversampling, parameterCount
+    outputTrim, oversampling, balance, parameterCount
 };
 using Values = std::array<double,parameterCount>;
 struct Spec {
@@ -42,7 +42,8 @@ inline const Spec specs[parameterCount]={
     {"Clip Threshold","dBFS",-24,0,-1},
     {"Clip Knee","%",0,100,10},
     {"Output","dB",-24,24,0},
-    {"Oversampling","",0,2,2,{"Off","2x","4x"}}
+    {"Oversampling","",0,2,2,{"Off","2x","4x"}},
+    {"Balance (Triode)","%",35,65,50}
 };
 inline double snap(int id,double n) {
     int s=specs[id].steps();

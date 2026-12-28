@@ -58,6 +58,20 @@ int wmain(int argc,wchar_t** argv)
 {
     require(argc>=2,"binary path");
     {
+        SaturationLight lamp;
+        int band=0;
+        for(double db:{.005,.1,1.2,3.2,6.2}){
+            lamp.update(1-std::pow(10.,-db/20),0,true);
+            require(lamp.band()==band++,"saturation colours");
+        }
+        lamp.update(0,.15,true);
+        require(lamp.band()==4,"peak hold");
+        lamp.update(0,.17,true);
+        require(lamp.band()==0,"decay to unlit");
+        lamp.update(.5,.18,true);lamp.update(.5,.19,false);
+        require(lamp.band()==0,"immediate dark when bypassed");
+    }
+    {
         ReductionMeter meter;
         require(!meter.update(0,0) && ReductionMeter::deflection(0)==0 &&
                 ReductionMeter::deflection(25)==1,"GR scale endpoints");
@@ -123,12 +137,26 @@ int wmain(int argc,wchar_t** argv)
     handler.audio=audio;
     ctl->setComponentHandler(&handler);
     require(ctl->getParameterCount()==parameterCount,"count");
+    {
+        auto legacy=owned(new MemoryStream);
+        int version=1;
+        auto values=defaults;
+        values[oversampling]=.5;
+        legacy->write(&version,sizeof(version),nullptr);
+        legacy->write(values.data(),sizeof(double)*balance,nullptr);
+        ctl->setParamNormalized(balance,1);
+        legacy->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(legacy)==kResultOk &&
+                ctl->getParamNormalized(balance)==.5 && ctl->getParamNormalized(oversampling)==.5,
+                "legacy sessions keep all controls and get neutral balance");
+        ctl->setParamNormalized(oversampling,1);
+    }
     auto view=ctl->createView(ViewType::kEditor);
     HWND parent=CreateWindowExW(0,L"STATIC",L"Host",WS_POPUP,0,0,992,432,nullptr,nullptr,nullptr,nullptr);
     require(parent && view && view->attached(parent,kPlatformTypeHWND)==kResultOk,"attach");
     auto child=GetWindow(parent,GW_CHILD);
     require(child,"child");
-    auto render=[&](const wchar_t* path=nullptr){
+    auto render=[&](const wchar_t* path=nullptr,int lamps=-1){
         RECT rc{};
         GetClientRect(child,&rc);
         Gdiplus::Bitmap image(rc.right,rc.bottom,PixelFormat32bppRGB);
@@ -138,12 +166,20 @@ int wmain(int argc,wchar_t** argv)
             SendMessageW(child,WM_PRINTCLIENT,WPARAM(dc),PRF_CLIENT);
             g.ReleaseHDC(dc);
         }
+        if(lamps>=0){
+            for(int x:{135,681}){
+                Gdiplus::Color pixel;
+                require(image.GetPixel(x,121,&pixel)==Gdiplus::Ok,"sample LED centre");
+                bool green=pixel.GetGreen()>180 && pixel.GetRed()<125;
+                require(green==bool(lamps & (x==135?1:2)),"stage LED shows real audio or bypass");
+            }
+        }
         if (path) {
             CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
             require(image.Save(path,&png)==Gdiplus::Ok,"save preview");
         }
     };
-    render(argc>2?argv[2]:nullptr);
+    render(argc>2?argv[2]:nullptr,0);
     auto click=[&](int x,int y,UINT flags=0){
         SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON|flags,MAKELPARAM(x,y));
         SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(x,y));
@@ -152,6 +188,15 @@ int wmain(int argc,wchar_t** argv)
     require(ctl->getParamNormalized(clipOn)==1,"enable clipper");
     click(730,108,MK_CONTROL);
     require(ctl->getParamNormalized(clipOn)==0,"reset clipper");
+    click(630,376);
+    require(ctl->getParamNormalized(lift)==1,"compact HF Lift on");
+    click(630,376);
+    require(ctl->getParamNormalized(lift)==0,"compact HF Lift off");
+    SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(631,314));
+    for(auto k:std::wstring(L"65\r"))SendMessageW(child,WM_CHAR,k,0);
+    require(ctl->getParamNormalized(balance)==1,"type triode limit");
+    click(631,314,MK_CONTROL);
+    require(ctl->getParamNormalized(balance)==.5,"reset balance to 50/50");
     click(565,42);
     require(ctl->getParamNormalized(oversampling)==0,"OS off");
     click(664,42);
@@ -185,7 +230,10 @@ int wmain(int argc,wchar_t** argv)
     auto* controller=static_cast<IEditController*>(ctl);
     require(controller!=nullptr && std::isfinite(out2[500]) && std::abs(out2[500])<.5f,"compression");
     SendMessageW(child,WM_TIMER,1,0);
-    render(argc>3?argv[3]:nullptr);
+    render(argc>3?argv[3]:nullptr,3);
+    click(37,121);render(nullptr,2);click(37,121);
+    click(583,121);render(nullptr,1);click(583,121);
+    click(918,36);render(nullptr,0);click(918,36);
     audio->setProcessing(false);component->setActive(false);
     ViewRect r(0,0,1240,5);
     require(view->checkSizeConstraint(&r)==kResultTrue && r.getHeight()==540,"aspect");

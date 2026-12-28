@@ -8,6 +8,43 @@ void check(bool pass,const char* msg){
 void configure(Engine& e,Values v,double rate=48000){ e.reset(rate);e.set(v); }
 int main(){
     Engine e;
+    const auto center=balancedTubes(.5),old=tube::parameters(50,50);
+    check(center.a==old.a && center.b==old.b && center.g==old.g,"50/50 is the original pair");
+    for(int i=0;i<=100;++i){
+        auto t=balancedTubes(.01*i);
+        check(std::abs(t.a*t.b*t.g-old.g)<2.e-7,"balance holds small-signal gain");
+    }
+    check(balancedTubes(0).a==tube::parameters(65,35).a && balancedTubes(1).b==tube::parameters(35,65).b,"tube endpoints");
+    {
+        Engine reference;
+        auto settings=defaults;
+        settings[compOn]=0;
+        for(int mode=0;mode<3;mode++){
+            settings[oversampling]=.5*mode;
+            configure(e,settings);configure(reference,settings);
+            e.watchPeaks=true;
+            for(int j=0;j<5600;j++){
+                if(j==900) check(e.peaks.summing==0 && e.peaks.amplifier==0,"silent meters");
+                if(j==2000 || j==3600){
+                    settings[balance]=j==2000?0:1;
+                    e.set(settings);reference.set(settings);
+                }
+                Pair x{0,j<900?0:.6*std::sin(j*.17)};
+                check(e.process(x,2)==reference.process(x,2),"watching both LEDs leaves audio unchanged");
+            }
+            check(e.peaks.summing>.001 && e.peaks.amplifier>.001,"both LEDs respond to right channel");
+            for(int off:{sumOn,ampOn,bypass}){
+                auto disabled=settings;
+                disabled[off]=off==bypass?1:0;
+                configure(e,disabled);
+                for(int j=0;j<1024;j++)e.process({.8*std::sin(j*.21),0},1);
+                check((e.peaks.summing>0)==(off==ampOn) &&
+                      (e.peaks.amplifier>0)==(off==sumOn),"independent LED bypass");
+            }
+            settings[balance]=.5;
+        }
+        e.watchPeaks=false;
+    }
     for(int mode=0;mode<3;mode++)for(int sr:{32000,44100,48000,88200,96000,192000}){
         auto v=defaults;
         v[oversampling]=mode*.5;

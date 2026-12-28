@@ -19,15 +19,17 @@ namespace dundasbus {
 
 const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
 const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
-constexpr int32 stateVersion=1;
+constexpr int32 stateVersion=2;
 constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
 
 static bool readState(IBStream* state,Values& v){
     if(!state)return false;
     IBStreamer s(state,kLittleEndian);
     int32 version=0;
-    if(!s.readInt32(version)||version!=stateVersion)return false;
-    for(int i=0;i<parameterCount;i++){
+    if(!s.readInt32(version)||version<1||version>stateVersion)return false;
+    v=defaults;
+    const int count=version==1?balance:parameterCount;
+    for(int i=0;i<count;i++){
         if(!s.readDouble(v[i]) || !std::isfinite(v[i]))return false;
         v[i]=snap(i,std::clamp(v[i],0.,1.));
     }
@@ -79,6 +81,7 @@ public:
 
     tresult PLUGIN_API notify(IMessage* message) override {
         if(message && message->getMessageID() && !strcmp(message->getMessageID(),request)){
+            meterPoll.store(true,std::memory_order_relaxed);
             auto reply=owned(allocateMessage());
             if(!reply || !reply->getAttributes())return kResultFalse;
             reply->setMessageID(response);
@@ -89,6 +92,8 @@ public:
             attr->setFloat("or",out.right); attr->setFloat("ov",out.vu);
             attr->setFloat("clip",peakReduction.exchange(0));
             attr->setFloat("gr",compPeak.exchange(0));
+            attr->setFloat("sum",sumPeak.exchange(0));
+            attr->setFloat("amp",ampPeak.exchange(0));
             return sendMessage(reply);
         }
         return AudioEffect::notify(message);
@@ -102,6 +107,7 @@ public:
     }
     tresult PLUGIN_API setProcessing(TBool active) override {
         peakReduction.store(0);compPeak.store(0);inputMeter.consume();outputMeter.consume();
+        sumPeak.store(0);ampPeak.store(0);
         if(active)engine.reset(processSetup.sampleRate>0?processSetup.sampleRate:48000.);
         return kResultOk;
     }
@@ -221,6 +227,10 @@ private:
         engine.inputMeter.beginBlock();
         engine.outputMeter.beginBlock();
         engine.set(values);
+        // Only sample the nonlinear curves while the editor is polling.
+        if(meterPoll.exchange(false,std::memory_order_relaxed))watchLeft=int(engine.rate*.5);
+        engine.watchPeaks=watchLeft>0;
+        watchLeft=std::max(0,watchLeft-data.numSamples);
         for (int i = 0; i < data.numSamples; ++i) {
             if (automation.apply(i,values,parameters)) engine.set(values);
             Pair samples{};
@@ -239,6 +249,10 @@ private:
         // Collect maxima across all audio blocks between editor polls.
         publishPeak(peakReduction,engine.peaks.reduction);
         publishPeak(compPeak,engine.peaks.compression);
+        if(engine.watchPeaks){
+            publishPeak(sumPeak,engine.peaks.summing);
+            publishPeak(ampPeak,engine.peaks.amplifier);
+        }
         inputMeter.publish(engine.inputMeter.reading);
         outputMeter.publish(engine.outputMeter.reading);
         data.outputs[0].silenceFlags = outputSilence;
@@ -262,7 +276,9 @@ private:
     AtomicValues parameters;
     std::atomic<float> peakReduction {0.0f};
     MeterPort inputMeter,outputMeter;
-    std::atomic<float> compPeak{0};
+    std::atomic<float> compPeak{0},sumPeak{0},ampPeak{0};
+    std::atomic<bool> meterPoll{false};
+    int watchLeft=0;
 };
 
 tresult PLUGIN_API Controller::initialize(FUnknown* context)
@@ -302,13 +318,15 @@ tresult PLUGIN_API Controller::notify(IMessage* message){
         inputMeter.publish({read("il"),read("ir"),read("iv")});
         outputMeter.publish({read("ol"),read("or"),read("ov")});
         publishPeak(peakReduction,read("clip"));publishPeak(compPeak,read("gr"));
+        publishPeak(sumPeak,read("sum"));publishPeak(ampPeak,read("amp"));
         return kResultOk;
     }
     return EditController::notify(message);
 }
 MeterReading Controller::pollMeters(){
     sendMessageID(request);
-    return {peakReduction.exchange(0),inputMeter.consume(),outputMeter.consume(),compPeak.exchange(0)};
+    return {peakReduction.exchange(0),inputMeter.consume(),outputMeter.consume(),compPeak.exchange(0),
+            sumPeak.exchange(0),ampPeak.exchange(0)};
 }
 tresult PLUGIN_API Controller::setComponentState(IBStream* state)
 {
@@ -330,10 +348,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.1.0", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.2.0", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Controller", 0, "", "0.1.0", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.2.0", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 

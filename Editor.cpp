@@ -145,6 +145,7 @@ public:
             return kResultFalse;
         }
         controller->pollMeters();
+        sumLight=ampLight={};
         sync();
         SetTimer(window,1,24,nullptr);
         return CPluginView::attached(parent, type);
@@ -245,6 +246,8 @@ private:
         if(m.input.vu>=0){lastGR=m.compression;lastBlock=t;}
         else if(t-lastBlock>.14)lastGR=0;
         update=needle.update(lastGR,t)||update;
+        update=sumLight.update(m.summing,t,v[sumOn]>.5 && v[bypass]<.5)||update;
+        update=ampLight.update(m.amplifier,t,v[ampOn]>.5 && v[bypass]<.5)||update;
         double cr=-dbOf(1-m.reduction);
         if(cr>=lastClip || t>clipUntil){
             update=update || lastClip!=cr;
@@ -480,7 +483,8 @@ private:
     }
     void dial(Art a,float x,float y,float r,int id,Color tint) {
         const float angle=float(v[id])*270;
-        const float start=specs[id].low<0 && specs[id].high>0 ? float(specs[id].norm(0))*270:0;
+        const float start=id==balance?135.f:
+            (specs[id].low<0 && specs[id].high>0 ? float(specs[id].norm(0))*270:0);
         auto spoke=[&](float deg,float from,float to,Color color,float w) {
             float dx=float(std::cos((135+deg)*pi/180)),dy=float(std::sin((135+deg)*pi/180));
             a.line(x+from*dx,y+from*dy,x+to*dx,y+to*dy,color,w);
@@ -526,6 +530,10 @@ private:
         const auto& s=specs[id];
         double a=plain(id,v[id]);
         if(s.steps())return wide(s.options[int(a)]);
+        if(id==balance){
+            const int digits=std::abs(a-std::round(a))<.05?0:1;
+            return num(100-a,digits)+L" / "+num(a,digits);
+        }
         if(id==scHP && a<.5)return L"Off";
         return (a>.049 && s.low<0?L"+":L"")+num(a,id==scHP||s.unit=="%"?0:1)+L" "+wide(s.unit);
     }
@@ -598,21 +606,23 @@ private:
         knob(a,makeup,404,334,L"Makeup",ice);
         knob(a,mix,497,334,L"Mix",ice);
         knob(a,ampDrive,631,212,L"Drive",lilac);
+        a.text(L"Balance",585,269,92,20,12.5f,dim,true);
+        dial(a,631,314,22,balance,lilac);
+        a.text(L"P",580,304,18,20,11.5f,dim,true);
+        a.text(L"T",664,304,18,20,11.5f,dim,true);
+        a.text(readout(balance),575,339,112,20,12,typing==balance?white:lilac,true);
+        zones.push_back({balance,-1,{575,268,112,92}});
         bool up=v[lift]>.5;
-        a.text(L"HF Lift",581,279,100,20,12.5f,dim,true);
-        for(int i=0;i<2;i++){
-            float x=579+i*53.f;
-            keyFace(a,x,317,51,34,i==int(up));
-            a.text(i?L"On":L"Off",x,317,51,34,12.5f,keyText(i==int(up)),true);
-            zones.push_back({lift,i,{x,317,51,34}});
-        }
+        keyFace(a,588,363,86,27,up);
+        a.text(L"HF Lift",588,363,86,27,12,keyText(up),true);
+        zones.push_back({lift,-1,{588,363,86,27}});
         auto clipTint=v[clipOn]>.5?salmon:muted;
         knob(a,ceiling,779,212,L"Threshold",clipTint);
         knob(a,widthPct,779,334,L"Knee",clipTint);
         static constexpr const wchar_t* help[]={
             L"Power switches between the full chain and the latency-matched input.",
             L"Input trim feeds all four stages and stays active when Summing is off.",
-            L"Enable symmetrical saturation before compression.",
+            L"Summing LED shows peak rounding. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Drive the cubic stage with an inverse trim. The internal threshold is −1 dBFS.",
             L"Switch the stereo-linked compressor in or out.",
             L"Lower the threshold until the GR meter moves 1–3 dB on louder passages.",
@@ -623,20 +633,31 @@ private:
             L"Filter bass out of the detector. Turn fully down for Off.",
             L"Add gain to the compressed signal before the parallel blend and amplifier.",
             L"Blend compression only. Both paths pass through the amplifier and clipper.",
-            L"Enable the two-stage output amplifier.",
+            L"Amplifier LED follows the stronger peak reduction of the two tubes. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
             L"Drive both tubes. An inverse trim compensates the input gain.",
             L"Keep the presence lift around 5–6 kHz, or use the flatter response.",
             L"Use PeakShifter clipping after the amplifier and before output trim.",
             L"Internal clipping threshold. Filtering and output gain can raise peaks above this value.",
-            L"0% is hard clipping. 25% matches DundasBus Soft.",
+            L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
-            L"Oversample all three nonlinear stages. Latency stays at 120 samples."
+            L"Oversample all three nonlinear stages. Latency stays at 120 samples.",
+            L"Left favors Pentode (P), right favors Triode (T). Type the Triode value from 35 to 65. Ctrl-click for 50 / 50."
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
         a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,403,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.1.0",841,403,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   0.2.0",841,403,142,26,11.5f,muted,true);
+    }
+    void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
+        const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;
+        const Color shades[]={field,Color(76,224,129),Color(249,224,91),Color(255,159,55),Color(255,83,77)};
+        const auto led=shades[band];
+        if(band){
+            a.dot(x,121,10,fade(led,20),fade(led,14));
+            a.dot(x,121,7,fade(led,65),fade(led,55));
+        }
+        a.dot(x,121,4.5f,led,band?fade(white,95):muted);
     }
     void draw(HDC dc)
     {
@@ -671,6 +692,8 @@ private:
             Graphics g(&frame);configure(g);
             Art a{g};
             stageMeters(a,0,inMeter);stageMeters(a,1,outMeter);grTransform(a,false);
+            saturationLED(a,135,sumOn,sumLight);
+            saturationLED(a,681,ampOn,ampLight);
             bool clipping=lastClip>.01 && v[clipOn]>.5 && v[bypass]<.5;
             a.dot(829,121,4.5f,clipping?salmon:field,muted);
             if(v[clipOn]>.5 && v[bypass]<.5)
@@ -697,6 +720,7 @@ private:
     Values v=defaults;
     std::vector<Zone> zones;
     StageDisplay inMeter,outMeter;
+    SaturationLight sumLight,ampLight;
     ReductionMeter needle;
     int drag=-1,typing=-1,hover=-1;
     Str typed;

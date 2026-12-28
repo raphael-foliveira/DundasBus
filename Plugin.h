@@ -13,7 +13,7 @@ namespace dundasbus {
 struct MeterReading {
     double reduction;
     Levels input,output;
-    double compression;
+    double compression,summing,amplifier;
 };
 
 inline void publishPeak(std::atomic<float>& slot,double value) {
@@ -55,6 +55,24 @@ struct PeakDisplay {
     }
 };
 
+// Match the DundaStrip Drive lamp's dead band, hold and colour transitions.
+struct SaturationLight {
+    double db=0,until=0;
+    int band() const {return db>=6?4:db>=3?3:db>=1?2:db>=.01?1:0;}
+    bool update(double drop,double now,bool enabled){
+        const int before=band();
+        if(!enabled){db=until=0;}
+        else{
+            const double next=-20*std::log10(1-std::clamp(drop,0.,.999999));
+            if(next>=db || now>=until){
+                db=next<.01?0:next;
+                until=now+.16;
+            }
+        }
+        return band()!=before;
+    }
+};
+
 class Controller final : public Steinberg::Vst::EditController {
 public:
     static Steinberg::FUnknown* create(void*) { return static_cast<Steinberg::Vst::IEditController*>(new Controller); }
@@ -67,7 +85,7 @@ public:
     MeterReading pollMeters();
 private:
     MeterPort inputMeter,outputMeter;
-    std::atomic<float> peakReduction{0},compPeak{0};
+    std::atomic<float> peakReduction{0},compPeak{0},sumPeak{0},ampPeak{0};
 };
 }
 

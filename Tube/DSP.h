@@ -134,6 +134,14 @@ struct Window {
     }
 };
 struct Engine {
+    // Peak attenuation at either transfer curve, independent of interstage
+    // filters and gain adjustments. Ignore the expanding half of each curve.
+    float peakDrop=0;
+    bool watchPeaks=false;
+    void observe(float x,float y) noexcept {
+        const float in=std::abs(x),out=std::abs(y);
+        if(in>1.e-6f && out<in*(1.f-peakDrop))peakDrop=1.f-out/in;
+    }
     TubeReadings reading;
     ColourFilter linearBetween;
     HP linearMid;
@@ -164,6 +172,10 @@ struct Engine {
             const float y1=c.pentodeWet==0.f?x1:blend(x1,stageOne(x1),c.pentodeWet);
             const float x2=between.tick<false>(mid.run(y1))*c.b;
             const float y2=c.triodeWet==0.f?x2:blend(x2,stageTwo(x2),c.triodeWet);
+            if(watchPeaks){
+                observe(x1,y1);
+                observe(x2,y2);
+            }
             float y=after.tick<false>(y2);
             if constexpr(metering){
                 const float linear=linearBetween.tick<false>(linearMid.run(x1))*c.b;
@@ -183,6 +195,7 @@ struct Engine {
         reading={};
     }
     template<bool metering> float run(const float* x,const Controls& c) noexcept {
+        peakDrop=0;
         return factor==4?tick<4,metering>(x,c):factor==2?tick<2,metering>(x,c):tick<1,metering>(x,c);
     }
 };
