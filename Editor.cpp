@@ -304,7 +304,7 @@ private:
             HMENU menu=CreatePopupMenu();
             for(int j=0;j<count;j++){
                 const double n=double(j)/(count-1);
-                const auto label=spec.marks.empty()?wide(spec.options[j]):timeOrRatio(i,spec.marks[j]);
+                const auto label=spec.marks.empty()?wide(spec.options[j]):markedLabel(i,spec.marks[j]);
                 AppendMenuW(menu,MF_STRING|(std::abs(v[i]-n)<1.e-6?MF_CHECKED:0),j+1,label.c_str());
             }
             POINT p{};GetCursorPos(&p);
@@ -532,7 +532,9 @@ private:
         arc(.98f,start,angle,tint,r*.035f+1.32f);
     }
 
-    static Str timeOrRatio(int id,double a){
+    static Str markedLabel(int id,double a){
+        if(id==sumGain || id==ampGain)
+            return (a>=.05?L"+":L"")+num(std::abs(a)<.05?0.:a)+L" dB";
         Str text=num(a,id==dundasbus::release?1:2);
         while(text.back()==L'0')text.pop_back();
         if(text.back()==L'.')text.pop_back();
@@ -545,7 +547,7 @@ private:
         if(s.steps())return wide(s.options[int(a)]);
         if(id==sumHz || id==ampHz)
             return a>=1000?num(a/1000,2)+L" kHz":num(a,0)+L" Hz";
-        if(!s.marks.empty())return timeOrRatio(id,a);
+        if(!s.marks.empty())return markedLabel(id,a);
         if(id==scHP && a<.5)return L"Off";
         return (a>.049 && s.low<0?L"+":L"")+num(a,id==scHP||s.unit=="%"?0:1)+L" "+wide(s.unit);
     }
@@ -672,16 +674,16 @@ private:
             L"Bias reduces positive headroom and adds even harmonics. 0% keeps both halves symmetrical.",
             L"Click Emphasis to bypass both Summing shelves. The knobs keep their settings.",
             L"Summing emphasis frequency. Drag to adjust or double-click to type in Hz.",
-            L"Push highs into Summing, then undo the shelf. Ctrl-click for flat.",
+            L"Summing emphasis from −24 to +24 dB. Right-click for values or Ctrl-click for flat.",
             L"Click Emphasis to bypass both Amplifier shelves. The knobs keep their settings.",
             L"Amplifier emphasis frequency. Drag to adjust or double-click to type in Hz.",
-            L"Push highs into the Amplifier, then undo the shelf. Ctrl-click for flat."
+            L"Amplifier emphasis from −24 to +24 dB. Right-click for values or Ctrl-click for flat."
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
         a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,height-29,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.4.0",841,height-29,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   0.4.1",841,height-29,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;

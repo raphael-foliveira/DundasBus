@@ -8,6 +8,14 @@ void check(bool pass,const char* msg){
 void configure(Engine& e,Values v,double rate=48000){ e.reset(rate);e.set(v); }
 int main(){
     Engine e;
+    for(int id:{sumGain,ampGain}){
+        const double db[]={-24,-12,-6,-3,0,3,6,12,24};
+        for(int i=0;i<=8;i++)check(plain(id,i/8.)==db[i],"emphasis gain marks");
+        for(int i=-240;i<=240;i++){
+            const double n=specs[id].norm(i*.1);
+            check(std::abs(plain(id,hostValue(id,n))-i*.1)<1.e-10,"continuous shelf gain");
+        }
+    }
     // Emphasis affects the nonlinear difference only.
     for(int stage:{sumOn,ampOn}){
         auto measure=[&](double level,double frequency,double emphasis,double biasValue){
@@ -28,7 +36,7 @@ int main(){
             check(std::abs(dc/24000)<1.e-6,"no residual DC");
             return Pair{std::sqrt(energy/12000)/level,std::hypot(second,quadrature)/12000};
         };
-        for(double emphasis:{-12.,0.,12.}){
+        for(double emphasis:{-24.,-12.,0.,12.,24.}){
             for(double hz:{80.,1000.,8000.})
                 check(std::abs(measure(1.e-5,hz,emphasis,0)[0]-1)<1.e-7,"linear response stays flat");
         }

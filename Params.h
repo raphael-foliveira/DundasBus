@@ -35,6 +35,9 @@ struct Spec {
         return (i+(p-marks[i])/(marks[i+1]-marks[i]))/(marks.size()-1);
     }
 };
+inline Spec emphasisGainSpec(const char* name){
+    return {name,"dB",-24,24,0,{},{-24,-12,-6,-3,0,3,6,12,24}};
+}
 inline const Spec specs[parameterCount]={
     {"Bypass","",0,1,0,{"Off","On"}},
     {"Input","dB",-24,24,0},
@@ -61,10 +64,10 @@ inline const Spec specs[parameterCount]={
     {"Amplifier Bias","%",0,100,0},
     {"Summing Emphasis","",0,1,1,{"Off","On"}},
     {"Summing Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
-    {"Summing Emphasis Gain","dB",-12,12,0},
+    emphasisGainSpec("Summing Emphasis Gain"),
     {"Amplifier Emphasis","",0,1,1,{"Off","On"}},
     {"Amplifier Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
-    {"Amplifier Emphasis Gain","dB",-12,12,0}
+    emphasisGainSpec("Amplifier Emphasis Gain")
 };
 inline double snap(int id,double n) {
     int s=specs[id].steps();

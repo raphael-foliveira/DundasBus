@@ -152,9 +152,29 @@ int wmain(int argc,wchar_t** argv)
                 ctl->getParamNormalized(bias)==0 && ctl->getParamNormalized(sumGain)==.5 &&
                 ctl->getParamNormalized(ampGain)==.5,"migrate old dynamics and start with neutral emphasis");
     }
+    for(double gainDB:{-12.,-9.5,0.,7.25,12.}){
+        auto legacy=owned(new MemoryStream);
+        int version=4;
+        Values values=defaults;
+        values[sumGain]=(gainDB+12)/24;
+        values[ampGain]=1-values[sumGain];
+        legacy->write(&version,sizeof(version),nullptr);
+        legacy->write(values.data(),sizeof(double)*parameterCount,nullptr);
+        legacy->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(component->setState(legacy)==kResultOk,"load 0.4.0 shelf gains");
+        auto migrated=owned(new MemoryStream);
+        require(component->getState(migrated)==kResultOk,"save migrated shelf gains");
+        migrated->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(migrated)==kResultOk &&
+                std::abs(plain(sumGain,ctl->getParamNormalized(sumGain))-gainDB)<1.e-8 &&
+                std::abs(plain(ampGain,ctl->getParamNormalized(ampGain))+gainDB)<1.e-8,
+                "preserve dB values across 0.4.0 migration and 0.4.1 recall");
+    }
+    snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
+    require(component->setState(snapshot)==kResultOk,"restore processor after migration");
     snapshot->seek(0,IBStream::kIBSeekSet,nullptr);
     require(ctl->setComponentState(snapshot)==kResultOk,"restore after migration");
-    for(int id:{ratio,attack,release}){
+    for(int id:{ratio,attack,release,sumGain,ampGain}){
         ParameterInfo pi{};
         require(ctl->getParameterInfo(id,pi)==kResultOk && pi.stepCount==0 &&
                 pi.defaultNormalizedValue==defaults[id],"continuous host control");
@@ -222,8 +242,9 @@ int wmain(int argc,wchar_t** argv)
         SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(x,y-12));
         require(ctl->getParamNormalized(id)>defaults[id],"drag individual emphasis and bias knobs");
         SendMessageW(child,WM_LBUTTONDBLCLK,MK_LBUTTON,MAKELPARAM(x,y));
-        for(auto k:std::wstring(hz?L"4200\r":L"5\r"))SendMessageW(child,WM_CHAR,k,0);
-        require(std::abs(plain(id,ctl->getParamNormalized(id))-(hz?4200:5))<1.e-6,"type emphasis and bias");
+        const int expected=hz?4200:id==sumGain?24:id==ampGain?-24:5;
+        for(auto k:std::to_wstring(expected)+L"\r")SendMessageW(child,WM_CHAR,k,0);
+        require(std::abs(plain(id,ctl->getParamNormalized(id))-expected)<1.e-6,"type emphasis and bias");
         click(x,y,MK_CONTROL);
         require(ctl->getParamNormalized(id)==defaults[id],"reset emphasis and bias");
     }

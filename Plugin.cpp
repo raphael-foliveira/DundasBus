@@ -19,7 +19,7 @@ namespace dundasbus {
 
 const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
 const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
-constexpr int32 stateVersion=4;
+constexpr int32 stateVersion=5;
 constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
 
 static bool readState(IBStream* state,Values& v){
@@ -32,6 +32,10 @@ static bool readState(IBStream* state,Values& v){
     for(int i=0;i<count;i++){
         if(!s.readDouble(v[i]) || !std::isfinite(v[i]))return false;
         v[i]=snap(i,std::clamp(v[i],0.,1.));
+    }
+    if(version==4){
+        // 0.4.0 stored both shelf gains linearly over +/-12 dB.
+        for(int id:{sumGain,ampGain})v[id]=specs[id].norm(24*v[id]-12);
     }
     if(version<4){
         // Versions 1–3 share the same marks. Only v3 interpolates between them.
@@ -298,7 +302,7 @@ public:
       : RangeParameter(title,id,units,s.low,s.high,s.initial),spec(s){
         getInfo().defaultNormalizedValue=defaults[id];
         setNormalized(defaults[id]);
-        setPrecision(id==sumHz || id==ampHz?0:id==dundasbus::release?1:2);
+        setPrecision(id==sumHz || id==ampHz?0:id==dundasbus::release || id==sumGain || id==ampGain?1:2);
     }
     ParamValue toPlain(ParamValue n)const override{return spec.plain(n);}
     ParamValue toNormalized(ParamValue p)const override{return spec.norm(p);}
@@ -377,10 +381,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.4.0", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.4.1", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Controller", 0, "", "0.4.0", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.4.1", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 

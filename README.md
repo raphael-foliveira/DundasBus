@@ -1,10 +1,16 @@
-# DundasBus 0.4.0
+# DundasBus 0.4.1
 
 Windows x64 VST3 mix bus processor for mono and stereo tracks, with 32-bit and 64-bit audio support.
 
 ![DundasBus with independent emphasis knobs](DundasBus.png)
 
-## New in 0.4.0
+## New in 0.4.1
+
+Both Emphasis Gain knobs now cover ±24 dB. The middle half of the knob covers −6 to +6 dB, keeping the original sensitivity around zero. Turn the knob continuously or right-click for −24, −12, −6, −3, 0, +3, +6, +12 or +24 dB.
+
+Saved 0.4.0 settings retain their gain in dB. Check existing DAW automation outside ±6 dB. The same normalized automation points can now produce a larger boost or cut. Keep a copy before saving if you need to return to an earlier version.
+
+## Changes in 0.4.0
 
 - **Summing and Amplifier** each have small Freq and Gain knobs. Click the Emphasis heading to bypass either pair without losing its settings.
 - **Compressor** has a conventional threshold, ratio and knee, with attack and release informed by measurements of Pro-C 3 Bus. Short hits recover faster than sustained material.
@@ -13,9 +19,9 @@ Windows x64 VST3 mix bus processor for mono and stereo tracks, with 32-bit and 6
 
 ## Install or upgrade
 
-Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.4.0/DundasBus-0.4.0-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
+Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.4.1/DundasBus-0.4.1-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
 
-Older released versions use the same plug-in ID. Saved compressor settings are converted to the new ranges. Auto becomes 100 ms and releases longer than 1000 ms become 1000 ms. HF Lift and tube Balance are retired. Bias and emphasis gain start at zero. Existing mixes will sound different. Check any Ratio, Attack and Release automation because their normalized ranges changed. Save a project copy before upgrading.
+When upgrading from 0.3.0 or earlier, the plug-in ID stays the same. Saved compressor settings are converted to the new ranges. Auto becomes 100 ms and releases longer than 1000 ms become 1000 ms. HF Lift and tube Balance are retired. Bias and emphasis gain start at zero. Existing mixes will sound different. Check any Ratio, Attack and Release automation because their normalized ranges changed. Save a project copy before upgrading.
 
 The experimental **DundasBus Preview** had a separate plug-in ID. Replace Preview instances manually and copy their settings before removing that bundle.
 
@@ -30,7 +36,7 @@ For a level-matched comparison, adjust Output to match bypass. The sections run 
 
 ## Emphasis
 
-Summing and Amplifier each have an independent pair of shelving filters. Drag the Freq and Gain knobs vertically or use the mouse wheel. Double-click to type frequency in Hz or gain in dB. Click **Emphasis** to compare with the shelves bypassed. Each pair defaults to 3.5 kHz and 0 dB. Frequency spans 100 Hz to 16 kHz and gain spans ±12 dB.
+Summing and Amplifier each have an independent pair of shelving filters. Drag the Freq and Gain knobs vertically or use the mouse wheel. Double-click to type frequency in Hz or gain in dB. Click **Emphasis** to compare with the shelves bypassed. Each pair defaults to 3.5 kHz and 0 dB. Frequency spans 100 Hz to 16 kHz and gain spans ±24 dB. At extreme settings, start with Drive low and compare at matched loudness.
 
 Try +3 dB at 3.5 kHz on Summing to round bright transients earlier, or −3 dB on Amplifier to ease off the highs. Each stage boosts or cuts the highs going into the curve and applies the inverse filter to the distortion it adds. Quiet signals remain flat. Loud sounds in one band can still affect other bands because each stage uses one full-band curve.
 
