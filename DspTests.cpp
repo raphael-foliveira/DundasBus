@@ -174,5 +174,73 @@ int main(){
             for(double s:y)check(std::isfinite(s)&&std::abs(s)<2,"automated mode changes");
         }
     }
+    // Zero Latency is a separate processing path at 1x, not merely a
+    // different host-reported delay or a change to the saved OS parameter.
+    for(int sr:{32000,44100,48000,96000,192000})for(int channels:{1,2}){
+        auto settings=defaults;
+        settings[sumOn]=settings[ampOn]=settings[clipOn]=settings[compOn]=0;
+        settings[oversampling]=1;
+        Engine direct,normal;
+        direct.reset(sr);direct.setLatencyMode(true);direct.set(settings);
+        check(direct.mode==0,"zero latency forces 1x");
+        for(int i=0;i<1024;i++){
+            Pair x{i==0?.5:.2*std::sin(i*.1),channels==2?-.25:0.};
+            check(direct.process(x,channels)==x,"zero latency dry path is sample exact");
+        }
+        // Compare the complete direct chain to the time-aligned normal 1x
+        // chain, including stereo linking, program release, emphasis and bias.
+        settings[sumOn]=settings[ampOn]=settings[compOn]=1;
+        settings[sumGain]=specs[sumGain].norm(12);
+        settings[ampGain]=specs[ampGain].norm(-6);
+        settings[bias]=.65;
+        settings[threshold]=specs[threshold].norm(-24);
+        settings[ampDrive]=specs[ampDrive].norm(6);
+        settings[sumDrive]=specs[sumDrive].norm(9);
+        settings[ceiling]=specs[ceiling].norm(-12);
+        settings[outputTrim]=specs[outputTrim].norm(3);
+        for(double width:{0.,.25,1.})for(int clipEnabled:{0,1}){
+            settings[widthPct]=width;
+            settings[clipOn]=clipEnabled;
+            configure(direct,settings,sr);
+            auto delayed=settings; delayed[oversampling]=0;
+            configure(normal,delayed,sr);
+            std::array<Pair,latency> output{};
+            for(int i=0;i<4096;i++){
+                const double l=i%131==0?.9:.4*std::sin(i*.15);
+                const double r=channels==2?-.27*std::sin(i*.28):0.;
+                auto y=direct.process({l,r},channels);
+                auto old=normal.process({l,r},channels);
+                for(int ch=0;ch<channels;ch++){
+                    check(std::abs(old[ch]-output[i%latency][ch])<1.e-11,
+                          "zero latency matches delayed nonlinear 1x processing");
+                    if(clipEnabled)check(std::abs(y[ch])<=gain(-12)*gain(3)+1.e-12,
+                                         "direct clipping ceiling before trim");
+                }
+                output[i%latency]=y;
+            }
+        }
+        settings[bypass]=1;
+        configure(direct,settings,sr);
+        for(int i=0;i<1024;i++){
+            Pair x{1.4*std::sin(i*.71),channels==2?-.3:0.};
+            check(direct.process(x,channels)==x,"zero latency global bypass is sample exact");
+        }
+        direct.setLatencyMode(false);
+        direct.set(settings);
+        check(direct.mode==2,"return to saved OS");
+        for(int i=0;i<=latency;i++){
+            Pair impulse{.5,channels==2?-.25:0.};
+            check(direct.process(i==0?impulse:Pair{},channels)==(i==latency?impulse:Pair{}),
+                  "return to compensated bypass without old history");
+        }
+        direct.setLatencyMode(true);
+        direct.set(settings);
+        check(direct.process({.5,0.},channels)==Pair{.5,0.},"return to direct bypass");
+        for(double os:{0.,.5,1.}){
+            settings[oversampling]=os;
+            direct.set(settings);
+            check(direct.mode==0,"ignore host OS changes in zero latency path");
+        }
+    }
     std::puts("DundasBus DSP tests passed.");
 }

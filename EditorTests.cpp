@@ -258,10 +258,48 @@ int wmain(int argc,wchar_t** argv)
     typeValue(ratio,311,L"2.75\r",2.75);
     typeValue(attack,404,L"7.6\r",7.6);
     typeValue(release,497,L"185\r",185);
-    click(565,42);
+    click(541,42);
     require(ctl->getParamNormalized(oversampling)==0,"OS off");
-    click(664,42);
+    click(605,42);
     require(ctl->getParamNormalized(oversampling)==1,"OS 4x");
+    click(666,44);
+    require(handler.restarts==1 && handler.delay==0,"host sees zero delay on first notification");
+    render();
+    click(541,42);
+    require(ctl->getParamNormalized(oversampling)==1 && ctl->getParameterCount()==parameterCount,
+            "OS control disabled without an extra automation parameter");
+    auto tracked=owned(new MemoryStream);
+    require(component->getState(tracked)==kResultOk,"save zero latency mode");
+    auto restore=[&](MemoryStream* state){
+        state->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(component->setState(state)==kResultOk,"restore processor mode");
+        state->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(state)==kResultOk,"restore controller mode");
+        SendMessageW(child,WM_TIMER,1,0);render();
+    };
+    click(666,44);
+    require(handler.restarts==2 && handler.delay==60 && ctl->getParamNormalized(oversampling)==1,
+            "return to saved compensated oversampling");
+    restore(tracked);restore(tracked);
+    require(handler.restarts==3 && handler.delay==0 && ctl->getParamNormalized(oversampling)==1,
+            "recall zero latency and notify only on change");
+    for(int mode:{-1,2}){
+        auto invalid=owned(new MemoryStream);
+        int version=6;
+        invalid->write(&version,sizeof(version),nullptr);
+        invalid->write(defaults.data(),sizeof(double)*parameterCount,nullptr);
+        if(mode!=-1)invalid->write(&mode,sizeof(mode),nullptr);
+        invalid->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(component->setState(invalid)!=kResultOk && audio->getLatencySamples()==0,"invalid mode leaves latency unchanged");
+        invalid->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(invalid)!=kResultOk && handler.restarts==3,"invalid mode leaves controller unchanged");
+    }
+    auto legacy5=owned(new MemoryStream);
+    int version=5;
+    legacy5->write(&version,sizeof(version),nullptr);
+    legacy5->write(defaults.data(),sizeof(double)*parameterCount,nullptr);
+    restore(legacy5);
+    require(handler.restarts==4 && handler.delay==60,"0.4.1 state restores normal latency");
     SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,232));
     SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(218,272));
     SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(218,272));
@@ -280,6 +318,28 @@ int wmain(int argc,wchar_t** argv)
     in.numChannels=out.numChannels=2;in.channelBuffers32=src;out.channelBuffers32=dst;
     ProcessData data{};
     data.numSamples=512;data.numInputs=data.numOutputs=1;data.inputs=&in;data.outputs=&out;
+    // Check the real processor's signal alignment, not just reported delay.
+    auto neutral=defaults;
+    neutral[sumOn]=neutral[ampOn]=neutral[clipOn]=neutral[compOn]=0;
+    for(int zero:{0,1,0}){
+        audio->setProcessing(false);
+        auto preset=owned(new MemoryStream);
+        int version=6;
+        preset->write(&version,sizeof(version),nullptr);
+        preset->write(neutral.data(),sizeof(double)*parameterCount,nullptr);
+        preset->write(&zero,sizeof(zero),nullptr);
+        restore(preset);
+        audio->setProcessing(true);
+        std::fill_n(left,512,0.f);std::fill_n(right,512,0.f);
+        left[0]=.5f;right[0]=-.25f;in.silenceFlags=out.silenceFlags=0;
+        const int delay=zero?0:60;
+        require(audio->getLatencySamples()==delay && audio->process(data)==kResultOk,"process actual delay");
+        for(int i=0;i<512;i++)
+            require(out1[i]==(i==delay?.5f:0.f) && out2[i]==(i==delay?-.25f:0.f),"measured and reported latency match");
+    }
+    audio->setProcessing(false);
+    restore(snapshot);
+    audio->setProcessing(true);
     for(int k=0;k<80;k++){
         for(int j=0;j<512;j++){
             int n=k*512+j;

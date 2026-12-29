@@ -57,7 +57,8 @@ struct Shaper {
     // the decimator. Schedule those contributions directly at host rate.
     double history[42]{}, delta[21]{};
     int pos=0;
-    template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,Fn fn){
+    template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,bool zeroLatency,Fn fn){
+        if(zeroLatency)return enabled?fn(x):x;
         const int n=pos;
         if(++pos==21)pos=0;
         history[n]=history[n+21]=x;
@@ -183,17 +184,24 @@ struct Engine {
     Values target{},now{},step{},previous{};
     double rate=48000,dcRate=0;
     int ramp=0,mode=2;
-    bool fresh=true;
+    bool fresh=true,zeroLatency=false;
     void reset(double sr){
         rate=std::clamp(sr,1200.,768000.);fresh=true;ramp=0;peaks={};
         inputMeter.prepare(rate);outputMeter.prepare(rate);
         detector={};detector.setup(rate);
         for(auto& ch:c)ch=Channel{};
     }
+    void setLatencyMode(bool zero){
+        if(zeroLatency==zero)return;
+        // Never combine delay histories from paths reporting different latency.
+        // This private mode is intended to be changed while transport is stopped.
+        zeroLatency=zero;
+        reset(rate);
+    }
     void set(const Values& v){
         if(!fresh && previous==v)return;
         auto p=[&](int i){return plain(i,v[i]);};
-        mode=int(p(oversampling));
+        mode=zeroLatency?0:int(p(oversampling));
         const double internal=rate*(1<<mode);
         dcRate=-std::expm1(-2*pi*5/internal);
         if(fresh || v[attack]!=previous[attack] || v[release]!=previous[release])
@@ -226,10 +234,10 @@ struct Engine {
         const bool meter=watchPeaks && v[bypass]<.5;
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
-            dry[i]=ch.raw.push(x[i]);
+            dry[i]=zeroLatency?x[i]:ch.raw.push(x[i]);
             in[i]=std::clamp(x[i]*v[inputTrim],-256.,256.);
             if(v[sumOn]==0)ch.before={};
-            x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,[&](double z){
+            x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,zeroLatency,[&](double z){
                 return ch.before.process<false>(z,v[sumDrive],v[sumOn],v[sumGain],v[sumHz],
                     0,0,meter?&peaks.summing:nullptr);
             });
@@ -241,11 +249,11 @@ struct Engine {
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
             if(v[ampOn]==0)ch.after={};
-            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0,[&](double z){
+            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0,zeroLatency,[&](double z){
                 return ch.after.process<true>(z,v[ampDrive],v[ampOn],v[ampGain],v[ampHz],
                     v[bias],dcRate,meter?&peaks.amplifier:nullptr);
             });
-            double out=ch.last.run(colored,mode,filters,v[clipOn]>0,[&](double z){
+            double out=ch.last.run(colored,mode,filters,v[clipOn]>0,zeroLatency,[&](double z){
                 double w=blend(z,clip(z,v[ceiling],v[widthPct]),v[clipOn]);
                 if(std::abs(z)>1.e-8)peaks.reduction=std::max(peaks.reduction,(1-w/z)*(1-v[bypass]));
                 return w;
