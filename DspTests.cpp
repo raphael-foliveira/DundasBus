@@ -158,6 +158,89 @@ int main(){
         auto y=e.process({2,-2},2);
         if(i>=latency)check(std::abs(y[0]-gain(-6))<1.e-10 && y[0]==-y[1],"hard clip");
     }
+    // The delayed linear path can bypass the nonlinear residual near
+    // Nyquist. Guard the sample ceiling after oversampling, not just the
+    // interpolated samples; preserve trim, module off and global bypass.
+    for(int sr:{44100,48000,96000})for(int mode=0;mode<3;mode++){
+        auto settings=defaults;
+        settings[sumOn]=settings[ampOn]=settings[compOn]=0;
+        settings[clipOn]=1;settings[oversampling]=mode*.5;
+        settings[ceiling]=specs[ceiling].norm(-6);
+        const double limit=gain(-6);
+        for(double width:{0.,.10,1.}){
+            settings[widthPct]=width;
+            for(double hz:{997.,10000.,sr*.47,sr*.49}){
+                configure(e,settings,sr);
+                for(int i=0;i<4096;i++){
+                    const double x=.95*std::sin(2*pi*hz*i/sr);
+                    auto y=e.process({x,-x},2);
+                    check(std::abs(y[0])<=limit+1.e-12 && y[1]==-y[0],"post-OS stereo sample ceiling");
+                }
+            }
+        }
+        settings[widthPct]=0;
+        configure(e,settings,sr);
+        for(int i=0;i<4096;i++){
+            const double x=.95*std::sin(2*pi*sr*.47*i/sr);
+            e.process({x,0},1);
+        }
+        check(e.peaks.reduction>.46,"safety clamp contributes to clip meter");
+        configure(e,settings,sr);
+        for(int i=0;i<1024;i++){
+            double x=.05*std::sin(i*.03);
+            auto y=e.process({x,0},1);
+            double expected=i<latency?0:.05*std::sin((i-latency)*.03);
+            check(y[0]==expected,"hard clip stays linear below threshold");
+        }
+        Engine untrimmed;
+        configure(untrimmed,settings,sr);
+        settings[outputTrim]=specs[outputTrim].norm(6);
+        configure(e,settings,sr);
+        for(int i=0;i<4096;i++){
+            auto ref=untrimmed.process({.95,-.95},2);
+            auto y=e.process({.95,-.95},2);
+            check(y[0]==ref[0]*gain(6) && y[1]==-y[0],"output trim remains after the ceiling");
+            if(i>=512)check(y[0]>.95*limit*gain(6),"trim may exceed the internal ceiling");
+        }
+        for(int off:{clipOn,bypass}){
+            auto disabled=settings;
+            disabled[off]=off==bypass?1:0;
+            configure(e,disabled,sr);
+            for(int i=0;i<1024;i++){
+                double x=.95*std::sin(i*.71);
+                double delayed=i<latency?0:.95*std::sin((i-latency)*.71);
+                auto y=e.process({x,-x},2);
+                double expected=off==clipOn?delayed*gain(6):delayed;
+                check(y[0]==expected && y[1]==-expected,"ceiling disabled with module or global bypass");
+            }
+        }
+        settings[outputTrim]=defaults[outputTrim];
+        settings[clipOn]=0;
+        configure(e,settings,sr);
+        double previous=0;
+        for(int i=0;i<1024;i++)previous=e.process({.95,0},1)[0];
+        for(int enable:{1,0}){
+            settings[clipOn]=enable;
+            e.set(settings);
+            for(int i=0;i<int(.03*sr);i++){
+                const double y=e.process({.95,0},1)[0];
+                check(std::abs(y-previous)<.01,"clip enable/disable ramp stays smooth");
+                previous=y;
+            }
+            check(std::abs(previous-(enable?limit:.95))<1.e-4,"clip enable/disable settles");
+        }
+        settings[clipOn]=1; e.set(settings);
+        for(int next:{0,1,2}){
+            settings[oversampling]=next*.5;
+            e.set(settings);
+            for(int i=0;i<int(.03*sr)+1024;i++){
+                double x=.95*std::sin(2*pi*sr*.49*i/sr);
+                auto y=e.process({x,-x},2);
+                if(i>=int(.03*sr))
+                    check(std::abs(y[0])<=limit+1.e-12 && y[1]==-y[0],"ceiling after settled OS change");
+            }
+        }
+    }
     for(int sr:{44100,96000}){
         configure(e,defaults,sr);
         for(int i=0;i<sr;i++){

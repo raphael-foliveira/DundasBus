@@ -250,6 +250,16 @@ struct Engine {
                 if(std::abs(z)>1.e-8)peaks.reduction=std::max(peaks.reduction,(1-w/z)*(1-v[bypass]));
                 return w;
             });
+            // The residual FIR preserves the linear path but can attenuate
+            // clipping near Nyquist or ring beyond the internal threshold.
+            // Enforce a sample ceiling after it, before trim/global bypass.
+            // Use the module's existing enable ramp rather than switching
+            // the final guard abruptly. This is not a true-peak limiter.
+            if(v[clipOn]>0 && std::abs(out)>v[ceiling]){
+                const double limited=blend(out,std::copysign(v[ceiling],out),v[clipOn]);
+                peaks.reduction=std::max(peaks.reduction,(1-limited/out)*(1-v[bypass]));
+                out=limited;
+            }
             x[i]=blend(out*v[outputTrim],dry[i],v[bypass]);
         }
         outputMeter.push(x[0],x[channels-1]);
