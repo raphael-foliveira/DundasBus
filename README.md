@@ -32,7 +32,7 @@ For a level-matched comparison, adjust Output to match bypass. The sections run 
 1. **Summing** rounds peaks with the cubic curve. Input is a global trim and stays active when Summing is off.
 2. **Compressor** applies the same gain to both channels. Try 2:1, 30 ms attack, 100 ms release and 6 dB knee. Adjust Threshold for 1–3 dB reduction. A 1:1 ratio produces zero compression. Knee controls the transition width around Threshold. Sidechain HPF changes only detection. Makeup affects the compressed signal before Mix.
 3. **Amplifier** uses PeakShifter-style Tanh. At zero Bias both halves are symmetrical. Raising Bias reduces positive headroom by up to two thirds and introduces even harmonics. A 5 Hz DC servo tracks only the extra distortion due to bias. Start at 20–30% Bias and bring up Drive to taste.
-4. **Clipper** trims peaks with an adjustable knee. 0% hard clips. Output trim and oversampling filters can raise peaks above the internal threshold.
+4. **Clipper** trims peaks with an adjustable knee. 0% hard clips. When Clipper is fully enabled, a final sample-rate safety clamp catches peaks above the threshold after oversampling. The clamp can introduce some aliasing when it engages, especially at high frequencies; it is not a true-peak limiter. Output trim, inter-sample peaks and global bypass can still exceed the internal threshold.
 
 ## Emphasis
 
@@ -44,7 +44,7 @@ Try +3 dB at 3.5 kHz on Summing to round bright transients earlier, or −3 dB o
 
 Use Shift to fine-tune, Ctrl-click to reset, and double-click for numeric entry. Right-click Ratio, Attack or Release to choose a marked value. All three adjust continuously. The ranges are 1:1–10:1, 0.1–100 ms and 20–1000 ms.
 
-The three LEDs show peak attenuation inside each curve, held for 160 ms. Green starts at 0.01 dB, yellow at 1 dB, orange at 3 dB and red at 6 dB. The IN and OUT meters use a −18 dBFS peak sine for 0 VU. The vertical meters show sample peaks.
+The three LEDs show peak attenuation inside each curve (including the Clipper safety clamp), held for 160 ms. Green starts at 0.01 dB, yellow at 1 dB, orange at 3 dB and red at 6 dB. The IN and OUT meters use a −18 dBFS peak sine for 0 VU. The vertical meters show sample peaks.
 
 ## Timing
 
