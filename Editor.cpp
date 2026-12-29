@@ -666,7 +666,7 @@ private:
             L"Drive the Tanh curve. An inverse trim compensates the input gain.",
             L"", // Retired HF Lift
             L"Clipper LED shows peak reduction. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
-            L"Internal clipping threshold. Filtering and output gain can raise peaks above this value.",
+            L"Sample ceiling before Output. Positive trim and inter-sample peaks can exceed this level.",
             L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
             L"Oversample all three nonlinear stages. Latency stays at 60 samples.",
