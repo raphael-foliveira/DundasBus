@@ -53,6 +53,9 @@ smtg_target_add_plugin_resources(DundasBus RESOURCES "${VST3_SDK_PATH}/LICENSE.t
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(DspBench EXCLUDE_FROM_ALL DspBench.cpp)
+    target_compile_features(DspBench PRIVATE cxx_std_17)
+    target_compile_definitions(DspBench PRIVATE NOMINMAX)
     add_executable(DspTests DspTests.cpp)
     target_compile_features(DspTests PRIVATE cxx_std_17)
     target_compile_definitions(DspTests PRIVATE NOMINMAX)

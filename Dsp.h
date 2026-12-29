@@ -47,36 +47,56 @@ inline double clip(double x,double limit,double width){
     if(v>=limit+r)return std::copysign(limit,x);
     return std::copysign(v-(v-start)*(v-start)/(4*r),x);
 }
+// The interpolation table is time-major. For decimation, keep the next
+// twenty host-rate contributions for one phase contiguous as well.
+template<int F> struct PhaseTaps {
+    std::array<double,20*F+1> up{};
+    double down[F][20]{};
+    PhaseTaps(){
+        designFir<F>(up);
+        for(int p=0;p<F;++p)for(int k=1;k<=20;++k)
+            down[p][k-1]=up[k*F-p];
+    }
+};
 struct Filters {
-    std::array<double,41> two{};
-    std::array<double,81> four{};
-    Filters(){designFir<2>(two);designFir<4>(four);}
+    PhaseTaps<2> two;
+    PhaseTaps<4> four;
 };
 struct Shaper {
-    // A high-rate sample at phase p contributes at taps kF-p of
-    // the decimator. Schedule those contributions directly at host rate.
-    double history[42]{}, delta[21]{};
+    template<int F,class Fn>
+    static void oversample(const double* past,double* out,const PhaseTaps<F>& taps,Fn& fn){
+        // Independent lanes preserve the original summation order per phase.
+        double u[F]{};
+        for(int k=0;k<20;++k)
+            for(int p=0;p<F;++p)u[p]+=taps.up[k*F+p]*past[-k];
+        u[0]+=taps.up[20*F]*past[-20];
+        for(int p=0;p<F;++p){
+            const double sample=u[p]*F;
+            const double d=fn(sample)-sample;
+            if(d==0)continue;
+            if(!p)out[0]+=taps.up[0]*d;
+            for(int k=0;k<20;++k)out[1+k]+=taps.down[p][k]*d;
+        }
+    }
+    // Retain a second span for pending additions. Fold it once per 21
+    // samples so the decimation loop needs no wrapping or division.
+    double history[42]{}, delta[41]{};
     int pos=0;
     template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,Fn fn){
         const int n=pos;
         if(++pos==21)pos=0;
         history[n]=history[n+21]=x;
-        auto* past=history+n+21;
-        // Retain dry history and drain pending FIR contributions when off.
-        if(enabled && !mode)delta[(n+10)%21]+=fn(past[-10])-past[-10];
-        else if(enabled) {
-            const double* h=mode==1?f.two.data():f.four.data();
-            const int F=1<<mode;
-            for(int p=0;p<F;++p){
-                double u=0;
-                for(int j=p,k=0;j<=20*F;j+=F,++k)u+=h[j]*past[-k];
-                u*=F;
-                double d=fn(u)-u;
-                if(d!=0)for(int k=p?1:0;k<=20;k++)
-                    delta[(n+k)%21]+=h[k*F-p]*d;
-            }
+        const auto* past=history+n+21;
+        if(enabled){
+            if(!mode)delta[n+10]+=fn(past[-10])-past[-10];
+            else if(mode==1)oversample(past,delta+n,f.two,fn);
+            else oversample(past,delta+n,f.four,fn);
         }
-        double y=past[-20]+delta[n]; delta[n]=0;
+        const double y=past[-20]+delta[n];
+        if(!pos){
+            std::copy_n(delta+21,20,delta);
+            std::fill_n(delta+20,21,0.);
+        }
         return y;
     }
 };
@@ -175,6 +195,9 @@ struct Engine {
         Shaper sum,amp,last;
         Emphasis before,after;
     } c[2];
+    // Each residual stage can depend on 20 past inputs and 20 pending
+    // contributions. Keep the output dry until skipped histories are fresh.
+    int refill=0;
     const Filters filters{};
     bool watchPeaks=false;
     LevelMeter inputMeter,outputMeter;
@@ -210,16 +233,20 @@ struct Engine {
         const double g=std::tan(pi*p(scHP)/rate);
         target[scHP]=g/(1+g);
         if(fresh){
-            now=target;fresh=false;ramp=0;
+            now=target;fresh=false;ramp=refill=0;
         }else{
-            ramp=std::max(1,int(.015*rate));
+            ramp=std::max(refill+1,int(.015*rate));
             for(int i=0;i<parameterCount;++i)step[i]=(target[i]-now[i])/ramp;
+            if(refill)step[bypass]=(target[bypass]-now[bypass])/(ramp-refill);
         }
     }
     Pair process(Pair x,int channels){
         if(ramp>0){
             if(--ramp==0)now=target;
-            else for(int i=0;i<parameterCount;i++)now[i]+=step[i];
+            else {
+                for(int i=0;i<parameterCount;i++)now[i]+=step[i];
+                if(refill){--refill;now[bypass]=1;}
+            }
         }
         const auto& v=now;
         Pair dry{},in{};
@@ -237,14 +264,24 @@ struct Engine {
         inputMeter.push(in[0],in[channels-1]);
         const double gr=detector.tick(x,channels,v[scHP],v[threshold],v[ratio],v[knee]);
         peaks.compression=std::max(peaks.compression,gr*v[compOn]*(1-v[bypass]));
+        // Keep summing and detection live for accurate gain recovery. Skip
+        // the memoryless clipper; keep the amp running for shelves, bias
+        // and the DC servo tail. The meters still follow input and dry output.
+        const bool dryOnly=!ramp && v[bypass]==1;
+        const bool skipAmp=dryOnly && v[ampGain]==1 && v[bias]==0 &&
+            c[0].after.dc==0 && (channels==1 || c[1].after.dc==0);
+        // Continue updating amp input history even while its curve sleeps.
+        // Refill 20 pending amp samples (if skipped) and 40 for the clipper.
+        if(dryOnly)refill=skipAmp && v[ampOn]>0?60:40;
         const double cg=blend(1.,gain(-gr)*v[makeup],v[compOn]*v[mix]);
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
-            if(v[ampOn]==0)ch.after={};
-            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0,[&](double z){
+            if(v[ampOn]==0 || skipAmp)ch.after={};
+            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0 && !skipAmp,[&](double z){
                 return ch.after.process<true>(z,v[ampDrive],v[ampOn],v[ampGain],v[ampHz],
                     v[bias],dcRate,meter?&peaks.amplifier:nullptr);
             });
+            if(dryOnly)continue;
             double out=ch.last.run(colored,mode,filters,v[clipOn]>0,[&](double z){
                 double w=blend(z,clip(z,v[ceiling],v[widthPct]),v[clipOn]);
                 if(std::abs(z)>1.e-8)peaks.reduction=std::max(peaks.reduction,(1-w/z)*(1-v[bypass]));
@@ -252,6 +289,7 @@ struct Engine {
             });
             x[i]=blend(out*v[outputTrim],dry[i],v[bypass]);
         }
+        if(dryOnly)x=dry;
         outputMeter.push(x[0],x[channels-1]);
         return x;
     }
