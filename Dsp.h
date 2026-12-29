@@ -57,8 +57,10 @@ struct Shaper {
     // the decimator. Schedule those contributions directly at host rate.
     double history[42]{}, delta[21]{};
     int pos=0;
-    template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,bool zeroLatency,Fn fn){
-        if(zeroLatency)return enabled?fn(x):x;
+    // Set only when clearing the channel histories at a transport/mode reset.
+    bool direct=false;
+    template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,Fn fn){
+        if(direct)return enabled?fn(x):x;
         const int n=pos;
         if(++pos==21)pos=0;
         history[n]=history[n+21]=x;
@@ -189,7 +191,10 @@ struct Engine {
         rate=std::clamp(sr,1200.,768000.);fresh=true;ramp=0;peaks={};
         inputMeter.prepare(rate);outputMeter.prepare(rate);
         detector={};detector.setup(rate);
-        for(auto& ch:c)ch=Channel{};
+        for(auto& ch:c){
+            ch=Channel{};
+            ch.sum.direct=ch.amp.direct=ch.last.direct=zeroLatency;
+        }
     }
     void setLatencyMode(bool zero){
         if(zeroLatency==zero)return;
@@ -237,7 +242,7 @@ struct Engine {
             dry[i]=zeroLatency?x[i]:ch.raw.push(x[i]);
             in[i]=std::clamp(x[i]*v[inputTrim],-256.,256.);
             if(v[sumOn]==0)ch.before={};
-            x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,zeroLatency,[&](double z){
+            x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,[&](double z){
                 return ch.before.process<false>(z,v[sumDrive],v[sumOn],v[sumGain],v[sumHz],
                     0,0,meter?&peaks.summing:nullptr);
             });
@@ -249,11 +254,11 @@ struct Engine {
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
             if(v[ampOn]==0)ch.after={};
-            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0,zeroLatency,[&](double z){
+            const double colored=ch.amp.run(x[i]*cg,mode,filters,v[ampOn]>0,[&](double z){
                 return ch.after.process<true>(z,v[ampDrive],v[ampOn],v[ampGain],v[ampHz],
                     v[bias],dcRate,meter?&peaks.amplifier:nullptr);
             });
-            double out=ch.last.run(colored,mode,filters,v[clipOn]>0,zeroLatency,[&](double z){
+            double out=ch.last.run(colored,mode,filters,v[clipOn]>0,[&](double z){
                 double w=blend(z,clip(z,v[ceiling],v[widthPct]),v[clipOn]);
                 if(std::abs(z)>1.e-8)peaks.reduction=std::max(peaks.reduction,(1-w/z)*(1-v[bypass]));
                 return w;
