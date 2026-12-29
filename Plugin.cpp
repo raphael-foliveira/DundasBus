@@ -421,10 +421,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.4.1", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.5.0", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Controller", 0, "", "0.4.1", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.5.0", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 

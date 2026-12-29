@@ -1,10 +1,18 @@
-# DundasBus 0.4.1
+# DundasBus 0.5.0
 
 Windows x64 VST3 mix bus processor for mono and stereo tracks, with 32-bit and 64-bit audio support.
 
 ![DundasBus with independent emphasis knobs](DundasBus.png)
 
-## New in 0.4.1
+## New in 0.5.0
+
+- **Zero Latency** runs at 1× for tracking and offline export. Stop the transport before switching. The setting is saved per instance, and switching back restores the selected oversampling rate and 60 samples of delay. Older sessions open in normal mode. Save a project copy before upgrading if you may need to return to an older version.
+- **Clipper** now catches sample overshoots after the oversampling filter. With the clipper fully enabled and global bypass off, the ceiling applies to samples **before Output trim**. Positive trim, bypass and intersample peaks can exceed it. Use a true-peak limiter downstream if you need a true-peak ceiling.
+- **Lower CPU use** in oversampled processing and settled global bypass. See [Performance](Performance.md) for the benchmark and bypass behavior.
+
+The final clamp runs at the host sample rate. When it catches bright, heavily clipped peaks, harmonics can fold back into the audible band even at 4×. In a 48 kHz stress test with a 19 kHz sine at 0.95 amplitude and a −6 dBFS hard ceiling, the output peak fell from −2.67 to −6.00 dBFS while the folded 9 kHz component rose from −66.9 to −16.7 dBc. The old version clipped this tone much less. For gentler results on bright material, reduce the level into the clipper or raise its threshold.
+
+## Changes in 0.4.1
 
 Both Emphasis Gain knobs now cover ±24 dB. The middle half of the knob covers −6 to +6 dB, keeping the original sensitivity around zero. Turn the knob continuously or right-click for −24, −12, −6, −3, 0, +3, +6, +12 or +24 dB.
 
@@ -19,7 +27,7 @@ Saved 0.4.0 settings retain their gain in dB. Check existing DAW automation outs
 
 ## Install or upgrade
 
-Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.4.1/DundasBus-0.4.1-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
+Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.5.0/DundasBus-0.5.0-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
 
 When upgrading from 0.3.0 or earlier, the plug-in ID stays the same. Saved compressor settings are converted to the new ranges. Auto becomes 100 ms and releases longer than 1000 ms become 1000 ms. HF Lift and tube Balance are retired. Bias and emphasis gain start at zero. Existing mixes will sound different. Check any Ratio, Attack and Release automation because their normalized ranges changed. Save a project copy before upgrading.
 
@@ -32,7 +40,7 @@ For a level-matched comparison, adjust Output to match bypass. The sections run 
 1. **Summing** rounds peaks with the cubic curve. Input is a global trim and stays active when Summing is off.
 2. **Compressor** applies the same gain to both channels. Try 2:1, 30 ms attack, 100 ms release and 6 dB knee. Adjust Threshold for 1–3 dB reduction. A 1:1 ratio produces zero compression. Knee controls the transition width around Threshold. Sidechain HPF changes only detection. Makeup affects the compressed signal before Mix.
 3. **Amplifier** uses PeakShifter-style Tanh. At zero Bias both halves are symmetrical. Raising Bias reduces positive headroom by up to two thirds and introduces even harmonics. A 5 Hz DC servo tracks only the extra distortion due to bias. Start at 20–30% Bias and bring up Drive to taste.
-4. **Clipper** trims peaks with an adjustable knee. 0% hard clips. When Clipper is fully enabled, a final sample-rate safety clamp catches peaks above the threshold after oversampling. The clamp can introduce some aliasing when it engages, especially at high frequencies; it is not a true-peak limiter. Output trim, inter-sample peaks and global bypass can still exceed the internal threshold.
+4. **Clipper** trims peaks with an adjustable knee. 0% hard clips. When Clipper is fully enabled, a final sample-rate safety clamp catches peaks above the threshold after oversampling. The clamp can introduce some aliasing when it engages, especially at high frequencies. Output trim, intersample peaks and global bypass can still exceed the internal threshold.
 
 ## Emphasis
 
@@ -52,7 +60,7 @@ This is an original linked feed-forward compressor. The static curve is a straig
 
 The detector takes the larger absolute channel after filtering and holds peaks for 1 ms. All three nonlinear stages support 1x, 2x and 4x oversampling. Normal mode uses 60 samples of latency at every oversampling setting, including bypass.
 
-Click **Zero Latency** in the header to run the same signal path directly at 1x with zero added samples, including global bypass. Oversampling controls are disabled while this mode is on, but the previous oversampling setting is retained for when you switch back. Zero Latency also applies to offline exports and is saved per instance; older project states continue to load in normal mode. Switch while the transport is stopped so the host can update plug-in delay compensation. The direct 1x nonlinear stages can introduce more aliasing than oversampled normal mode.
+Click **Zero Latency** in the header to run the same signal path directly at 1x with zero added samples, including global bypass. Oversampling controls are disabled while this mode is on, but the previous oversampling setting is retained for when you switch back. Zero Latency also applies to offline exports and is saved per instance. Older project states continue to load in normal mode. Switch while the transport is stopped so the host can update plug-in delay compensation. The direct 1x nonlinear stages can introduce more aliasing than oversampled normal mode.
 
 ## Build and test
 
