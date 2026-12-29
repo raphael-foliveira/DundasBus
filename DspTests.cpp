@@ -6,7 +6,10 @@ void check(bool pass,const char* msg){
     if(!pass){std::fprintf(stderr,"Failed: %s\n",msg);std::exit(1);}
 }
 void configure(Engine& e,Values v,double rate=48000){ e.reset(rate);e.set(v); }
+#include "DspPerfTests.h"
 int main(){
+    checkResidualSchedule();
+    checkBypassRecovery();
     Engine e;
     for(int id:{sumGain,ampGain}){
         const double db[]={-24,-12,-6,-3,0,3,6,12,24};
