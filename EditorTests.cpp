@@ -258,10 +258,50 @@ int wmain(int argc,wchar_t** argv)
     typeValue(ratio,311,L"2.75\r",2.75);
     typeValue(attack,404,L"7.6\r",7.6);
     typeValue(release,497,L"185\r",185);
-    click(565,42);
+    click(541,42);
     require(ctl->getParamNormalized(oversampling)==0,"OS off");
-    click(664,42);
+    click(605,42);
     require(ctl->getParamNormalized(oversampling)==1,"OS 4x");
+    click(666,44);
+    require(handler.restarts==1 && handler.delay==0,"host sees zero delay on first notification");
+    render(argc>6?argv[6]:nullptr);
+    click(541,42);
+    require(ctl->getParamNormalized(oversampling)==1 && ctl->getParameterCount()==parameterCount,
+            "OS control disabled without an extra automation parameter");
+    auto tracked=owned(new MemoryStream);
+    require(component->getState(tracked)==kResultOk,"save zero latency mode");
+    auto restore=[&](MemoryStream* state){
+        state->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(component->setState(state)==kResultOk,"restore processor mode");
+        state->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(state)==kResultOk,"restore controller mode");
+        SendMessageW(child,WM_TIMER,1,0);render();
+    };
+    click(666,44);
+    require(handler.restarts==2 && handler.delay==60 && ctl->getParamNormalized(oversampling)==1,
+            "return to saved compensated oversampling");
+    restore(tracked);restore(tracked);
+    require(handler.restarts==3 && handler.delay==0 && ctl->getParamNormalized(oversampling)==1,
+            "recall zero latency and notify only on change");
+    // IBStream::write takes a mutable buffer, even when serializing defaults.
+    auto stateValues=defaults;
+    for(int mode:{-1,2}){
+        auto invalid=owned(new MemoryStream);
+        int version=6;
+        invalid->write(&version,sizeof(version),nullptr);
+        invalid->write(stateValues.data(),sizeof(double)*parameterCount,nullptr);
+        if(mode!=-1)invalid->write(&mode,sizeof(mode),nullptr);
+        invalid->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(component->setState(invalid)!=kResultOk && audio->getLatencySamples()==0,"invalid mode leaves latency unchanged");
+        invalid->seek(0,IBStream::kIBSeekSet,nullptr);
+        require(ctl->setComponentState(invalid)!=kResultOk && handler.restarts==3,"invalid mode leaves controller unchanged");
+    }
+    auto legacy5=owned(new MemoryStream);
+    int version=5;
+    legacy5->write(&version,sizeof(version),nullptr);
+    legacy5->write(stateValues.data(),sizeof(double)*parameterCount,nullptr);
+    restore(legacy5);
+    require(handler.restarts==4 && handler.delay==60,"0.4.1 state restores normal latency");
     SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,232));
     SendMessageW(child,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(218,272));
     SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(218,272));
@@ -271,6 +311,51 @@ int wmain(int argc,wchar_t** argv)
     require(ctl->getParamNormalized(threshold)==.625,"type threshold");
     click(218,232,MK_CONTROL);
     require(ctl->getParamNormalized(threshold)==.75,"reset threshold");
+    // Exercise both processing precisions and host modes on the real binary.
+    // Check the bypass path as well as the neutral chain, including a return
+    // to normal mode. The stored oversampling choice remains 4x throughout.
+    auto alignment=[&](auto sample,int channels,int processMode,double rate){
+        using Sample=decltype(sample);
+        constexpr int precision=sizeof(Sample)==4?kSample32:kSample64;
+        SpeakerArrangement layout=channels==1?SpeakerArr::kMono:SpeakerArr::kStereo;
+        require(audio->setBusArrangements(&layout,1,&layout,1)==kResultOk,"set layout");
+        ProcessSetup config{processMode,precision,128,rate};
+        require(audio->setupProcessing(config)==kResultOk,"alignment setup");
+        Sample l[128]{},r[128]{},ol[128]{},orr[128]{};
+        Sample* input[]={l,r};Sample* output[]={ol,orr};
+        AudioBusBuffers in{},out{};
+        in.numChannels=out.numChannels=channels;
+        if constexpr(sizeof(Sample)==4){in.channelBuffers32=input;out.channelBuffers32=output;}
+        else {in.channelBuffers64=input;out.channelBuffers64=output;}
+        ProcessData data{};
+        data.processMode=processMode;data.symbolicSampleSize=precision;
+        data.numSamples=128;data.numInputs=data.numOutputs=1;data.inputs=&in;data.outputs=&out;
+        l[0]=.5;r[0]=-.25;
+        for(int dry:{0,1})for(int zero:{0,1,0}){
+            auto values=defaults;
+            if(dry)values[bypass]=1;
+            else values[sumOn]=values[ampOn]=values[clipOn]=values[compOn]=0;
+            auto preset=owned(new MemoryStream);
+            int ver=6;
+            preset->write(&ver,sizeof(ver),nullptr);
+            preset->write(values.data(),sizeof(double)*parameterCount,nullptr);
+            preset->write(&zero,sizeof(zero),nullptr);
+            preset->seek(0,IBStream::kIBSeekSet,nullptr);
+            require(component->setState(preset)==kResultOk,"restore test impulse state");
+            require(component->setActive(true)==kResultOk && audio->setProcessing(true)==kResultOk,"start impulse");
+            const int delay=zero?0:60;
+            out.silenceFlags=0;
+            require(audio->getLatencySamples()==delay && audio->process(data)==kResultOk,"process actual delay");
+            for(int ch=0;ch<channels;ch++)for(int i=0;i<128;i++)
+                require(output[ch][i]==(i==delay?input[ch][0]:0),"measured and reported latency match");
+            audio->setProcessing(false);component->setActive(false);
+        }
+    };
+    for(double rate:{44100.,48000.,96000.})for(int channels:{1,2})for(int mode:{kOffline,kRealtime}){
+        alignment(0.f,channels,mode,rate);
+        alignment(0.,channels,mode,rate);
+    }
+    restore(snapshot);
     ProcessSetup setup{kRealtime,kSample32,512,48000.};
     require(audio->setupProcessing(setup)==kResultOk && component->setActive(true)==kResultOk,"setup");
     audio->setProcessing(true);

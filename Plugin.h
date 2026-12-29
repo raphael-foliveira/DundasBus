@@ -75,6 +75,8 @@ struct SaturationLight {
 
 class Controller final : public Steinberg::Vst::EditController {
 public:
+    void toggleLatency();
+    bool isZeroLatency() const { return zeroLatency; }
     static Steinberg::FUnknown* create(void*) { return static_cast<Steinberg::Vst::IEditController*>(new Controller); }
     Steinberg::tresult PLUGIN_API initialize(Steinberg::FUnknown* context) override;
     Steinberg::tresult PLUGIN_API setComponentState(Steinberg::IBStream* state) override;
@@ -84,6 +86,8 @@ public:
     Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;
     MeterReading pollMeters();
 private:
+    void latencyChanged(bool zero,bool userEdit);
+    bool zeroLatency=false;
     MeterPort inputMeter,outputMeter;
     std::atomic<float> peakReduction{0},compPeak{0},sumPeak{0},ampPeak{0};
 };

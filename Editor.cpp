@@ -104,6 +104,8 @@ struct StageDisplay {
         return a||b||prev!=vu;
     }
 };
+// A private settings control, not a host parameter.
+constexpr int latencySwitch=parameterCount;
 struct Zone {int id,choice;RectF bounds;};
 class Editor final : public CPluginView {
 public:
@@ -204,6 +206,7 @@ private:
 
     float sy() const {return float(rect.getHeight())/height;}
     void sync(){
+        if(zero!=controller->isZeroLatency()){zero=controller->isZeroLatency();dirty=true;}
         for(int i=0;i<parameterCount;i++){
             double n=controller->getParamNormalized(i);
             if(v[i]!=n){v[i]=n;dirty=true;}
@@ -264,6 +267,12 @@ private:
             SetFocus(h);finishType(true);endDrag();
             auto z=hit(x,y);int i=z.id;
             if(i<0)return 0;
+            if(i==latencySwitch){
+                if(msg==WM_LBUTTONDOWN)controller->toggleLatency();
+                sync();dirty=true;InvalidateRect(window,nullptr,FALSE);
+                return 0;
+            }
+            if(i==oversampling && controller->isZeroLatency())return 0;
             if(w&MK_CONTROL){change(i,defaults[i]);return 0;}
             if(z.choice>=0){change(i,specs[i].norm(z.choice));return 0;}
             if(specs[i].steps()==1){change(i,v[i]<.5);return 0;}
@@ -288,7 +297,7 @@ private:
         case WM_MOUSEWHEEL:{
             POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&p);
             int id=hit(p.x/sx(),p.y/sy()).id;
-            if(id>=0 && drag<0){
+            if(id>=0 && id<parameterCount && drag<0 && (id!=oversampling || !controller->isZeroLatency())){
                 int steps=specs[id].steps();
                 double inc=steps?1./steps:((w&MK_SHIFT)?.001:.01);
                 change(id,v[id]+(GET_WHEEL_DELTA_WPARAM(w)>0?inc:-inc));
@@ -297,7 +306,7 @@ private:
         }
         case WM_RBUTTONDOWN:{
             int i=hit(x,y).id;
-            if(i<0)return 0;
+            if(i<0 || i>=parameterCount || (i==oversampling && controller->isZeroLatency()))return 0;
             const auto& spec=specs[i];
             const int count=int(spec.marks.empty()?spec.options.size():spec.marks.size());
             if(count<3 || i==sumHz || i==ampHz)return 0;
@@ -585,14 +594,18 @@ private:
         vuFace(a,1);
         railFace(a);
 
-        a.text(L"OVERSAMPLING",540,6,162,20,10.5f,dim,true);
+        a.text(L"OVERSAMPLING",525,6,96,20,10.5f,zero?muted:dim,true);
         for(int i=0;i<3;i++){
-            float x=544+52*i;
-            bool active=plain(oversampling,v[oversampling])==i;
-            keyFace(a,x,29,50,30,active);
-            a.text(i==0?L"Off":i==1?L"2×":L"4×",x,29,50,30,12,keyText(active),true);
-            zones.push_back({oversampling,i,{x,29,50,30}});
+            float x=526+32*i;
+            bool active=zero?i==0:plain(oversampling,v[oversampling])==i;
+            keyFace(a,x,29,30,30,active);
+            a.text(i==0?(zero?L"1×":L"Off"):i==1?L"2×":L"4×",x,29,30,30,11.5f,
+                   zero?(active?mint:muted):keyText(active),true);
+            if(!zero)zones.push_back({oversampling,i,{x,29,30,30}});
         }
+        a.box(625,29,87,30,zero?fade(mint,36):panel,zero?fade(mint,150):edge,8);
+        a.text(L"Zero Latency",625,29,87,30,11.5f,zero?mint:dim,true);
+        zones.push_back({latencySwitch,-1,{625,29,87,30}});
         dial(a,742,36,21,outputTrim,mint);
         a.text(L"Output",775,12,86,22,12.5f,dim,true,false);
         a.text(readout(outputTrim),775,35,86,22,12.5f,mint,true,false);
@@ -669,7 +682,7 @@ private:
             L"Sample ceiling before Output. Positive trim and inter-sample peaks can exceed this level.",
             L"0% is hard clipping. 25% matches DundaStrip Soft.",
             L"Clean output trim after the clipper. Positive gain can exceed the clip threshold.",
-            L"Oversample all three nonlinear stages. Latency stays at 60 samples.",
+            L"Oversample all three nonlinear stages. Normal mode uses 60 samples of delay.",
             L"", // Retired tube balance
             L"Bias reduces positive headroom and adds even harmonics. 0% keeps both halves symmetrical.",
             L"Click Emphasis to bypass both Summing shelves. The knobs keep their settings.",
@@ -681,7 +694,10 @@ private:
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
-        a.text(tip>=0?help[tip]:L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
+        const wchar_t* latencyHelp=zero?L"Zero Latency uses 1× for playback and export. Click to restore the saved oversampling setting."
+                                       :L"Zero added delay and 1× processing. Switch while stopped to update host compensation.";
+        a.text(tip==latencySwitch?latencyHelp:tip>=0&&tip<parameterCount?help[tip]:
+               L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,height-29,824,26,11.8f,dim,false,false);
         a.text(L"DundasBus   0.4.1",841,height-29,142,26,11.5f,muted,true);
     }
@@ -751,7 +767,7 @@ private:
     HWND window=nullptr;
     ULONG_PTR graphicsToken=0;
 
-    bool dirty=true;
+    bool dirty=true,zero=false;
     Values v=defaults;
     std::vector<Zone> zones;
     StageDisplay inMeter,outMeter;

@@ -19,10 +19,12 @@ namespace dundasbus {
 
 const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
 const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
-constexpr int32 stateVersion=5;
+constexpr int32 stateVersion=6;
+// Private per-instance mode, not a published/automatable parameter.
+constexpr char trackingOn[]="DundasBus.TrackingOn",trackingOff[]="DundasBus.TrackingOff";
 constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
 
-static bool readState(IBStream* state,Values& v){
+static bool readState(IBStream* state,Values& v,bool& zero){
     if(!state)return false;
     IBStreamer s(state,kLittleEndian);
     int32 version=0;
@@ -48,6 +50,9 @@ static bool readState(IBStream* state,Values& v){
         v[retiredLift]=defaults[retiredLift];
         v[retiredBalance]=defaults[retiredBalance];
     }
+    int32 mode=0;
+    if(version>=6 && (!s.readInt32(mode) || (mode!=0 && mode!=1)))return false;
+    zero=mode==1;
     return true;
 }
 class Processor final : public AudioEffect {
@@ -85,7 +90,7 @@ public:
 
     uint32 PLUGIN_API getLatencySamples() override
     {
-        return latency;
+        return zeroLatency.load()?0:latency;
     }
 
     uint32 PLUGIN_API getTailSamples() override
@@ -95,6 +100,16 @@ public:
 
 
     tresult PLUGIN_API notify(IMessage* message) override {
+        if(message && message->getMessageID()){
+            const auto* id=message->getMessageID();
+            const bool zero=std::strcmp(id,trackingOn)==0;
+            if(zero || std::strcmp(id,trackingOff)==0){
+                // Publish the new delay before acknowledging the controller,
+                // which then asks the host to update latency compensation.
+                zeroLatency.store(zero);
+                return sendMessageID(zero?trackingOn:trackingOff);
+            }
+        }
         if(message && message->getMessageID() && !strcmp(message->getMessageID(),request)){
             meterPoll.store(true,std::memory_order_relaxed);
             auto reply=owned(allocateMessage());
@@ -133,15 +148,18 @@ public:
         IBStreamer stream(state, kLittleEndian);
         const auto values = snapshot();
         return stream.writeInt32(stateVersion) && stream.writeDoubleArray(values.data(), parameterCount)
+            && stream.writeInt32(zeroLatency.load()?1:0)
             ? kResultOk : kResultFalse;
     }
 
     tresult PLUGIN_API setState(IBStream* state) override
     {
         Values values;
-        if (!readState(state,values))
+        bool zero;
+        if (!readState(state,values,zero))
             return kResultFalse;
         store(values);
+        zeroLatency.store(zero);
         return kResultOk;
     }
 
@@ -238,6 +256,8 @@ private:
         uint64 outputSilence = (uint64{1} << channels) - 1;
         const auto csr=_mm_getcsr();
         _mm_setcsr(csr | 0x8040); // Flush denormals just for this block.
+        // The audio thread alone changes DSP mode and clears its histories.
+        engine.setLatencyMode(zeroLatency.load());
         engine.peaks={};
         engine.inputMeter.beginBlock();
         engine.outputMeter.beginBlock();
@@ -288,6 +308,7 @@ private:
     }
 
     Engine engine;
+    std::atomic<bool> zeroLatency{false};
     AtomicValues parameters;
     std::atomic<float> peakReduction {0.0f};
     MeterPort inputMeter,outputMeter;
@@ -343,7 +364,24 @@ tresult PLUGIN_API Controller::initialize(FUnknown* context)
     return kResultOk;
 }
 
+void Controller::toggleLatency(){
+    sendMessageID(zeroLatency?trackingOff:trackingOn);
+}
+void Controller::latencyChanged(bool zero,bool userEdit){
+    if(zeroLatency==zero)return;
+    zeroLatency=zero;
+    if(componentHandler)componentHandler->restartComponent(kLatencyChanged);
+    if(userEdit)setDirty(true);
+}
 tresult PLUGIN_API Controller::notify(IMessage* message){
+    if(message && message->getMessageID()){
+        const auto* id=message->getMessageID();
+        const bool zero=std::strcmp(id,trackingOn)==0;
+        if(zero || std::strcmp(id,trackingOff)==0){
+            latencyChanged(zero,true);
+            return kResultOk;
+        }
+    }
     if(message && message->getMessageID() && !strcmp(message->getMessageID(),response)){
         auto* a=message->getAttributes();
         if(!a)return kResultFalse;
@@ -364,10 +402,12 @@ MeterReading Controller::pollMeters(){
 tresult PLUGIN_API Controller::setComponentState(IBStream* state)
 {
     Values values;
-    if (!readState(state,values))
+    bool zero;
+    if (!readState(state,values,zero))
         return kResultFalse;
     for (unsigned i=0;i<parameterCount;++i)
         EditController::setParamNormalized(i,values[i]);
+    latencyChanged(zero,false);
     return kResultOk;
 }
 

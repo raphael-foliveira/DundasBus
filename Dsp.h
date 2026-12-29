@@ -57,7 +57,10 @@ struct Shaper {
     // the decimator. Schedule those contributions directly at host rate.
     double history[42]{}, delta[21]{};
     int pos=0;
+    // Set only when clearing the channel histories at a transport/mode reset.
+    bool direct=false;
     template<class Fn> double run(double x,int mode,const Filters& f,bool enabled,Fn fn){
+        if(direct)return enabled?fn(x):x;
         const int n=pos;
         if(++pos==21)pos=0;
         history[n]=history[n+21]=x;
@@ -183,17 +186,27 @@ struct Engine {
     Values target{},now{},step{},previous{};
     double rate=48000,dcRate=0;
     int ramp=0,mode=2;
-    bool fresh=true;
+    bool fresh=true,zeroLatency=false;
     void reset(double sr){
         rate=std::clamp(sr,1200.,768000.);fresh=true;ramp=0;peaks={};
         inputMeter.prepare(rate);outputMeter.prepare(rate);
         detector={};detector.setup(rate);
-        for(auto& ch:c)ch=Channel{};
+        for(auto& ch:c){
+            ch=Channel{};
+            ch.sum.direct=ch.amp.direct=ch.last.direct=zeroLatency;
+        }
+    }
+    void setLatencyMode(bool zero){
+        if(zeroLatency==zero)return;
+        // Never combine delay histories from paths reporting different latency.
+        // This private mode is intended to be changed while transport is stopped.
+        zeroLatency=zero;
+        reset(rate);
     }
     void set(const Values& v){
         if(!fresh && previous==v)return;
         auto p=[&](int i){return plain(i,v[i]);};
-        mode=int(p(oversampling));
+        mode=zeroLatency?0:int(p(oversampling));
         const double internal=rate*(1<<mode);
         dcRate=-std::expm1(-2*pi*5/internal);
         if(fresh || v[attack]!=previous[attack] || v[release]!=previous[release])
@@ -226,7 +239,7 @@ struct Engine {
         const bool meter=watchPeaks && v[bypass]<.5;
         for(int i=0;i<channels;i++){
             auto& ch=c[i];
-            dry[i]=ch.raw.push(x[i]);
+            dry[i]=zeroLatency?x[i]:ch.raw.push(x[i]);
             in[i]=std::clamp(x[i]*v[inputTrim],-256.,256.);
             if(v[sumOn]==0)ch.before={};
             x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,[&](double z){

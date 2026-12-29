@@ -50,7 +50,9 @@ The three LEDs show peak attenuation inside each curve (including the Clipper sa
 
 This is an original linked feed-forward compressor. The static curve is a straight ratio above a quadratic knee. Timing is informed by Pro-C 3 Bus measurements. Release always adapts to the length of the hit. Short peaks recover faster and sustained sounds leave a longer tail. There is no separate Auto position.
 
-The detector takes the larger absolute channel after filtering and holds peaks for 1 ms. All three nonlinear stages support 1x, 2x and 4x oversampling. Total latency is 60 samples in every mode, including bypass.
+The detector takes the larger absolute channel after filtering and holds peaks for 1 ms. All three nonlinear stages support 1x, 2x and 4x oversampling. Normal mode uses 60 samples of latency at every oversampling setting, including bypass.
+
+Click **Zero Latency** in the header to run the same signal path directly at 1x with zero added samples, including global bypass. Oversampling controls are disabled while this mode is on, but the previous oversampling setting is retained for when you switch back. Zero Latency also applies to offline exports and is saved per instance; older project states continue to load in normal mode. Switch while the transport is stopped so the host can update plug-in delay compensation. The direct 1x nonlinear stages can introduce more aliasing than oversampled normal mode.
 
 ## Build and test
 
