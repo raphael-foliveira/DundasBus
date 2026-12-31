@@ -19,7 +19,7 @@ namespace dundasbus {
 
 const FUID processorId(0x45DE16C2,0xC23E47F7,0xB6B5DD82,0x1FD685D1);
 const FUID controllerId(0xAB29486D,0x56804682,0xA8034E56,0x920B883F);
-constexpr int32 stateVersion=6;
+constexpr int32 stateVersion=7;
 // Private per-instance mode, not a published/automatable parameter.
 constexpr char trackingOn[]="DundasBus.TrackingOn",trackingOff[]="DundasBus.TrackingOff";
 constexpr char request[]="DundasBus.Poll",response[]="DundasBus.Meters";
@@ -30,7 +30,8 @@ static bool readState(IBStream* state,Values& v,bool& zero){
     int32 version=0;
     if(!s.readInt32(version)||version<1||version>stateVersion)return false;
     v=defaults;
-    const int count=version==1?retiredBalance:version<4?bias:parameterCount;
+    // v6 stores its Zero Latency flag directly after the 29 old parameters.
+    const int count=version==1?retiredBalance:version<4?bias:version<7?sumMode:parameterCount;
     for(int i=0;i<count;i++){
         if(!s.readDouble(v[i]) || !std::isfinite(v[i]))return false;
         v[i]=snap(i,std::clamp(v[i],0.,1.));
@@ -421,10 +422,10 @@ tresult PLUGIN_API Controller::setParamNormalized(ParamID id,ParamValue value)
 
 BEGIN_FACTORY_DEF("DundasDSP", "", "")
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::processorId), PClassInfo::kManyInstances, kVstAudioEffectClass,
-           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.5.0", kVstVersionString,
+           "DundasBus", Vst::kDistributable, "Fx|Dynamics", "0.6.0", kVstVersionString,
            dundasbus::Processor::create)
 DEF_CLASS2(INLINE_UID_FROM_FUID(dundasbus::controllerId), PClassInfo::kManyInstances, kVstComponentControllerClass,
-           "DundasBus Controller", 0, "", "0.5.0", kVstVersionString, dundasbus::Controller::create)
+           "DundasBus Controller", 0, "", "0.6.0", kVstVersionString, dundasbus::Controller::create)
 END_FACTORY
 
 

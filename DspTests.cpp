@@ -7,7 +7,51 @@ void check(bool pass,const char* msg){
 }
 void configure(Engine& e,Values v,double rate=48000){ e.reset(rate);e.set(v); }
 #include "DspPerfTests.h"
+static void checkSummingMode(){
+    check(defaults[sumMode]==0,"Cubic is the default");
+    auto v=defaults;
+    v[compOn]=v[ampOn]=v[clipOn]=0;
+    v[sumMode]=1;
+    v[sumDrive]=specs[sumDrive].norm(-1); // unity threshold
+    Engine e;
+    e.setLatencyMode(true);
+    e.watchPeaks=true;
+    // The output clipper controls must not change the Summing knee.
+    for(double width:{0.,1.}){
+        v[widthPct]=width;
+        configure(e,v);
+        for(double x:{.1,.8,.9,.95,1.,1.05,1.1,1.5}){
+            e.peaks={};
+            const auto y=e.process({x,-x},2);
+            const double expected=x<=.9?x:x>=1.1?1.:x-(x-.9)*(x-.9)/.4;
+            check(std::abs(y[0]-expected)<1.e-12 && std::abs(y[1]+expected)<1.e-12,
+                  "symmetric fixed 10 percent knee");
+            check(std::abs(e.peaks.summing-(1-expected/x))<1.e-12,"Summing Clip meter");
+        }
+    }
+    for(int mode:{0,1,0}){
+        v[sumMode]=mode;
+        const double from=e.process({.8,0},1)[0];
+        e.set(v);
+        const double to=mode?.8:cubic(.8,1);
+        for(int i=1;i<=720;++i)
+            check(std::abs(e.process({.8,0},1)[0]-blend(from,to,i/720.))<1.e-12,
+                  "Summing curve change follows 15 ms ramp");
+    }
+    v[sumMode]=1;
+    for(double os:{0.,.5,1.}){
+        v[oversampling]=os;
+        e.setLatencyMode(false);
+        configure(e,v);
+        for(int i=0;i<160;++i)
+            check(e.process({i==0?.5:0.,0},1)[0]==(i==latency?.5:0.),
+                  "Clip preserves low-level samples and compensated delay");
+        for(int i=0;i<256;++i)e.process({1.5,0},1);
+        check(std::abs(e.process({1.5,0},1)[0]-1)<1.e-5,"Clip shaves oversampled peaks");
+    }
+}
 int main(){
+    checkSummingMode();
     checkResidualSchedule();
     checkBypassRecovery();
     Engine e;
@@ -284,7 +328,8 @@ int main(){
         settings[sumDrive]=specs[sumDrive].norm(9);
         settings[ceiling]=specs[ceiling].norm(-12);
         settings[outputTrim]=specs[outputTrim].norm(3);
-        for(double width:{0.,.25,1.})for(int clipEnabled:{0,1}){
+        for(int curve:{0,1})for(double width:{0.,.25,1.})for(int clipEnabled:{0,1}){
+            settings[sumMode]=curve;
             settings[widthPct]=width;
             settings[clipOn]=clipEnabled;
             configure(direct,settings,sr);

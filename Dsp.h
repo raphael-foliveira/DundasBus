@@ -171,7 +171,7 @@ struct Emphasis {
     }
     template<bool amplifier>
     double process(double x,double drive,double mix,double root,double freq,
-                   double biasAmount,double dcRate,double* meter){
+                   double biasAmount,double dcRate,double* meter,double clipMix=0){
         const double high=root*root;
         const double u=shelf(x,pre,freq*root,high);
         double y=0;
@@ -185,7 +185,13 @@ struct Emphasis {
                 dc+=dcRate*(extra-dc);
                 if(std::abs(dc)<1.e-20)dc=0;
             }
-        }else y=cubic(u,drive);
+        }else if(clipMix==0)y=cubic(u,drive);
+        else {
+            // Crossfade inside the existing emphasis pair during mode changes.
+            // Both curves share the same drive-compensated maximum level.
+            const double clipped=clip(u,1/drive,.10);
+            y=clipMix==1?clipped:blend(cubic(u,drive),clipped,clipMix);
+        }
         if(meter && std::abs(u)>1.e-7)
             *meter=std::max(*meter,mix*(1-y/u));
         return x+mix*shelf(y-u-dc,post,freq/root,1/high);
@@ -271,7 +277,7 @@ struct Engine {
             if(v[sumOn]==0)ch.before={};
             x[i]=ch.sum.run(in[i],mode,filters,v[sumOn]>0,[&](double z){
                 return ch.before.process<false>(z,v[sumDrive],v[sumOn],v[sumGain],v[sumHz],
-                    0,0,meter?&peaks.summing:nullptr);
+                    0,0,meter?&peaks.summing:nullptr,v[sumMode]);
             });
         }
         inputMeter.push(in[0],in[channels-1]);

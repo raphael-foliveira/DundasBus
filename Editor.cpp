@@ -573,7 +573,7 @@ private:
         constexpr float y=121.f;
         a.power(x+21,y,active?tint:muted);
         a.text(label,x+36,y-15,w-40,29,14,active?white:dim,true,false);
-        zones.push_back({id,-1,{x+3,83,std::min(w-6,155.f),66}});
+        zones.push_back({id,-1,{x+3,83,std::min(w-6,155.f),id==sumOn?52.f:66.f}});
     }
     void grTransform(Art a,bool face){
         auto state=a.g.Save();
@@ -622,7 +622,20 @@ private:
             a.text(readout(id),x-56,y+25,112,19,12,typing==id?white:colour,true);
             zones.push_back({id,-1,{x-56,y-49,112,94}});
         };
-        compact(amp?ampDrive:inputTrim,199,amp?L"Drive":L"Input",amp?tint:mint);
+        if(amp)compact(ampDrive,199,L"Drive",tint);
+        else {
+            for(int i=0;i<2;i++){
+                const float left=x-56+i*57;
+                const bool active=plain(sumMode,v[sumMode])==i;
+                keyFace(a,left,135,55,23,active);
+                a.text(i?L"Clip":L"Cubic",left,135,55,23,11.5f,keyText(active),true);
+                zones.push_back({sumMode,i,{left,135,55,23}});
+            }
+            a.text(L"Input",x-56,159,112,19,12.5f,dim,true);
+            dial(a,x,204,21,inputTrim,mint);
+            a.text(readout(inputTrim),x-56,226,112,19,12,typing==inputTrim?white:mint,true);
+            zones.push_back({inputTrim,-1,{x-56,159,112,87}});
+        }
         compact(amp?bias:sumDrive,296,amp?L"Bias":L"Drive",tint);
         const int toggle=amp?ampEmph:sumEmph;
         const bool on=v[toggle]>.5;
@@ -665,7 +678,7 @@ private:
             L"Power switches between the full chain and the latency-matched input.",
             L"Input trim feeds all four stages and stays active when Summing is off.",
             L"Summing LED shows peak rounding. Yellow at 1 dB, orange at 3 dB, red at 6 dB.",
-            L"Drive the cubic stage with an inverse trim. The internal threshold is −1 dBFS.",
+            L"Drive the selected Summing curve. At 0 dB Drive the internal threshold is −1 dBFS.",
             L"Switch the stereo-linked compressor in or out.",
             L"Lower the threshold until the GR meter moves 1–3 dB on louder passages.",
             L"Drag from 1:1 to 10:1 or type a ratio. Right-click for classic settings.",
@@ -690,7 +703,8 @@ private:
             L"Summing emphasis from −24 to +24 dB. Right-click for values or Ctrl-click for flat.",
             L"Click Emphasis to bypass both Amplifier shelves. The knobs keep their settings.",
             L"Amplifier emphasis frequency. Drag to adjust or double-click to type in Hz.",
-            L"Amplifier emphasis from −24 to +24 dB. Right-click for values or Ctrl-click for flat."
+            L"Amplifier emphasis from −24 to +24 dB. Right-click for values or Ctrl-click for flat.",
+            L"Cubic rounds peaks gradually. Clip shaves transients before compression with a fixed 10% knee."
         };
         static_assert(sizeof(help)/sizeof(*help)==parameterCount);
         int tip=typing>=0?typing:drag>=0?drag:hover;
@@ -699,7 +713,7 @@ private:
         a.text(tip==latencySwitch?latencyHelp:tip>=0&&tip<parameterCount?help[tip]:
                L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,height-29,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.5.0",841,height-29,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   0.6.0",841,height-29,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;

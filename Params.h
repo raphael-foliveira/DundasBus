@@ -11,7 +11,7 @@ enum Id {
     bypass, inputTrim, sumOn, sumDrive, compOn, threshold, ratio, attack, release,
     knee, scHP, makeup, mix, ampOn, ampDrive, retiredLift, clipOn, ceiling, widthPct,
     outputTrim, oversampling, retiredBalance, bias,
-    sumEmph, sumHz, sumGain, ampEmph, ampHz, ampGain, parameterCount
+    sumEmph, sumHz, sumGain, ampEmph, ampHz, ampGain, sumMode, parameterCount
 };
 using Values = std::array<double,parameterCount>;
 struct Spec {
@@ -67,7 +67,8 @@ inline const Spec specs[parameterCount]={
     emphasisGainSpec("Summing Emphasis Gain"),
     {"Amplifier Emphasis","",0,1,1,{"Off","On"}},
     {"Amplifier Emphasis Frequency","Hz",100,16000,3500,{},{100,250,500,1000,2000,4000,8000,16000}},
-    emphasisGainSpec("Amplifier Emphasis Gain")
+    emphasisGainSpec("Amplifier Emphasis Gain"),
+    {"Summing Mode","",0,1,0,{"Cubic","Clip"}}
 };
 inline double snap(int id,double n) {
     int s=specs[id].steps();

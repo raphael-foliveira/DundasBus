@@ -159,7 +159,7 @@ int wmain(int argc,wchar_t** argv)
         values[sumGain]=(gainDB+12)/24;
         values[ampGain]=1-values[sumGain];
         legacy->write(&version,sizeof(version),nullptr);
-        legacy->write(values.data(),sizeof(double)*parameterCount,nullptr);
+        legacy->write(values.data(),sizeof(double)*29,nullptr);
         legacy->seek(0,IBStream::kIBSeekSet,nullptr);
         require(component->setState(legacy)==kResultOk,"load 0.4.0 shelf gains");
         auto migrated=owned(new MemoryStream);
@@ -221,6 +221,18 @@ int wmain(int argc,wchar_t** argv)
         SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON|flags,MAKELPARAM(x,y));
         SendMessageW(child,WM_LBUTTONUP,0,MAKELPARAM(x,y));
     };
+    ParameterInfo modeInfo{};
+    require(ctl->getParameterInfo(sumMode,modeInfo)==kResultOk && modeInfo.id==29 &&
+            modeInfo.stepCount==1 && modeInfo.defaultNormalizedValue==0 &&
+            (modeInfo.flags & ParameterInfo::kCanAutomate),"appended Cubic / Clip list");
+    click(112,146);
+    require(ctl->getParamNormalized(sumMode)==1 && ctl->getParamNormalized(sumOn)==1,
+            "choose Clip without toggling Summing");
+    render(argc>7?argv[7]:nullptr);
+    click(55,146);
+    require(ctl->getParamNormalized(sumMode)==0,"choose Cubic");
+    click(112,146);click(112,146,MK_CONTROL);
+    require(ctl->getParamNormalized(sumMode)==0,"reset Summing Mode");
     click(730,108);
     require(ctl->getParamNormalized(clipOn)==1,"enable clipper");
     click(730,108,MK_CONTROL);
@@ -289,17 +301,26 @@ int wmain(int argc,wchar_t** argv)
         auto invalid=owned(new MemoryStream);
         int version=6;
         invalid->write(&version,sizeof(version),nullptr);
-        invalid->write(stateValues.data(),sizeof(double)*parameterCount,nullptr);
+        invalid->write(stateValues.data(),sizeof(double)*29,nullptr);
         if(mode!=-1)invalid->write(&mode,sizeof(mode),nullptr);
         invalid->seek(0,IBStream::kIBSeekSet,nullptr);
         require(component->setState(invalid)!=kResultOk && audio->getLatencySamples()==0,"invalid mode leaves latency unchanged");
         invalid->seek(0,IBStream::kIBSeekSet,nullptr);
         require(ctl->setComponentState(invalid)!=kResultOk && handler.restarts==3,"invalid mode leaves controller unchanged");
     }
+    auto legacy6=owned(new MemoryStream);
+    int v6=6,tracking=1;
+    legacy6->write(&v6,sizeof(v6),nullptr);
+    legacy6->write(stateValues.data(),sizeof(double)*29,nullptr);
+    legacy6->write(&tracking,sizeof(tracking),nullptr);
+    click(112,146);
+    restore(legacy6);
+    require(ctl->getParamNormalized(sumMode)==0 && audio->getLatencySamples()==0,
+            "0.5.0 recalls Cubic and preserves Zero Latency");
     auto legacy5=owned(new MemoryStream);
     int version=5;
     legacy5->write(&version,sizeof(version),nullptr);
-    legacy5->write(stateValues.data(),sizeof(double)*parameterCount,nullptr);
+    legacy5->write(stateValues.data(),sizeof(double)*29,nullptr);
     restore(legacy5);
     require(handler.restarts==4 && handler.delay==60,"0.4.1 state restores normal latency");
     SendMessageW(child,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(218,232));
@@ -336,7 +357,7 @@ int wmain(int argc,wchar_t** argv)
             if(dry)values[bypass]=1;
             else values[sumOn]=values[ampOn]=values[clipOn]=values[compOn]=0;
             auto preset=owned(new MemoryStream);
-            int ver=6;
+            int ver=7;
             preset->write(&ver,sizeof(ver),nullptr);
             preset->write(values.data(),sizeof(double)*parameterCount,nullptr);
             preset->write(&zero,sizeof(zero),nullptr);
@@ -387,6 +408,7 @@ int wmain(int argc,wchar_t** argv)
         require(queue && queue->addPoint(0,n,index)==kResultOk,"queue edit");
         ctl->setParamNormalized(id,n);
     };
+    automate(sumMode,1);automate(sumDrive,specs[sumDrive].norm(3));
     automate(clipOn,1);automate(ceiling,specs[ceiling].norm(-10));
     automate(bias,.30);automate(sumGain,specs[sumGain].norm(3));automate(ampGain,specs[ampGain].norm(-2));
     automate(ampHz,specs[ampHz].norm(1800));automate(ratio,specs[ratio].norm(2.75));automate(attack,specs[attack].norm(7.6));
@@ -398,6 +420,12 @@ int wmain(int argc,wchar_t** argv)
     }
     SendMessageW(child,WM_TIMER,1,0);
     if(argc>5)render(argv[5]);
+    auto clipped=owned(new MemoryStream);
+    require(component->getState(clipped)==kResultOk,"save automated Summing Mode");
+    click(55,146);
+    clipped->seek(0,IBStream::kIBSeekSet,nullptr);
+    require(ctl->setComponentState(clipped)==kResultOk && ctl->getParamNormalized(sumMode)==1,
+            "read automated Clip selection from processor state");
     changes.clearQueue();
     automate(ceiling,.5);automate(widthPct,0);
     automate(sumOn,0);automate(ampOn,0);automate(compOn,0);automate(oversampling,0);
