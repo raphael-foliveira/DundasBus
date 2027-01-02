@@ -1,10 +1,18 @@
-# DundasBus 0.6.0
+# DundasBus 0.6.1
 
 Windows x64 VST3 mix bus processor for mono and stereo tracks, with 32-bit and 64-bit audio support.
 
 ![DundasBus with Clip selected in Summing](DundasBus.png)
 
-## New in 0.6.0
+## Changes in 0.6.1
+
+This release updates licensing and packaging. Audio processing, controls, latency, plug-in IDs and saved settings are unchanged from 0.6.0.
+
+DundasBus 0.6.1 is distributed under the [GNU Affero General Public License v3](LICENSE), without warranty. See the [third-party notices](THIRD-PARTY-NOTICES.txt) for the Steinberg VST 3 SDK and its components.
+
+The [complete corresponding source ZIP](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.6.1/DundasBus-0.6.1-Corresponding-Source.zip) includes the tagged project, tests, build scripts and the SDK sources required for the Windows build. GitHub's automatic source archives contain only the project.
+
+## Changes in 0.6.0
 
 Use the **Cubic / Clip** switch in Summing to choose how peaks reach the compressor. Cubic stays selected for new instances and sessions saved with earlier versions. The switch is automatable and changes curves over 15 ms without adding latency.
 
@@ -38,7 +46,7 @@ Saved 0.4.0 settings retain their gain in dB. Check existing DAW automation outs
 
 ## Install or upgrade
 
-Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.6.0/DundasBus-0.6.0-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
+Download the [Windows x64 package](https://github.com/raphael-foliveira/DundasBus/releases/download/v0.6.1/DundasBus-0.6.1-Windows-x64.zip) and extract it. Close your DAW and back up earlier bundles outside your plug-in scan paths. Copy the complete `DundasBus.vst3` folder to `%LOCALAPPDATA%\Programs\Common\VST3\` or replace the existing copy in its original location. Rescan and look for **DundasBus** by **DundasDSP**.
 
 When upgrading from 0.3.0 or earlier, the plug-in ID stays the same. Saved compressor settings are converted to the new ranges. Auto becomes 100 ms and releases longer than 1000 ms become 1000 ms. HF Lift and tube Balance are retired. Bias and emphasis gain start at zero. Existing mixes will sound different. Check any Ratio, Attack and Release automation because their normalized ranges changed. Save a project copy before upgrading.
 
@@ -75,17 +83,17 @@ Click **Zero Latency** in the header to run the same signal path directly at 1x 
 
 ## Build and test
 
-Use Visual Studio 2022 Desktop development with C++, CMake 3.25+ and a complete Steinberg VST3 SDK 3.8 checkout. From this source folder, run the following in PowerShell, adjusting the SDK path.
+Use Visual Studio 2022 with Desktop development with C++, the Windows SDK and CMake 3.25 or newer. Extract the corresponding source ZIP to a short writable path, keeping `DundasBus` and `vst3sdk` side by side. From the extracted `DundasBus` folder, run the following in PowerShell. For a Git checkout, place the SDK at the revisions in [third-party notices](THIRD-PARTY-NOTICES.txt) beside the repository or add `-DVST3_SDK_PATH=C:/dev/vst3sdk` to the configure command with your SDK path.
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DVST3_SDK_PATH=C:/dev/vst3sdk
-cmake --build build --config Release --parallel 6
+cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DBUILD_TESTING=ON
+cmake --build build --config Release --target EditorTests DspTests --parallel 6
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The SDK runs its validator during the plug-in build. The resulting bundle is under `build/VST3/Release`. SignalPath checks the engine and Editor loads the binary in a hidden native host. To render the editor, append paths for the idle, running, enlarged and emphasis PNGs to the EditorTests command.
+The SDK runs its validator during the plug-in build. The resulting bundle is under `build/VST3/Release`. SignalPath checks the engine and Editor loads the binary in a hidden native host. To render the editor, append paths for the idle, running, enlarged, emphasis, Zero Latency and Clip PNGs to the EditorTests command.
 
 ```powershell
-.\build\Release\EditorTests.exe .\build\VST3\Release\DundasBus.vst3\Contents\x86_64-win\DundasBus.vst3 idle.png meters.png large.png clipper.png
+.\build\Release\EditorTests.exe .\build\VST3\Release\DundasBus.vst3\Contents\x86_64-win\DundasBus.vst3 idle.png meters.png large.png emphasis.png zero.png clip.png
 ```
 

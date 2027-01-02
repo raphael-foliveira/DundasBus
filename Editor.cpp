@@ -713,7 +713,7 @@ private:
         a.text(tip==latencySwitch?latencyHelp:tip>=0&&tip<parameterCount?help[tip]:
                L"Drag to adjust. Shift for fine tuning, Ctrl-click to reset, double-click to enter a value.",
                18,height-29,824,26,11.8f,dim,false,false);
-        a.text(L"DundasBus   0.6.0",841,height-29,142,26,11.5f,muted,true);
+        a.text(L"DundasBus   0.6.1",841,height-29,142,26,11.5f,muted,true);
     }
     void saturationLED(Art a,float x,int id,const SaturationLight& lamp){
         const int band=v[id]>.5 && v[bypass]<.5?lamp.band():0;
